@@ -1,5 +1,6 @@
 mod adapters;
 mod bridge;
+mod local_bridge;
 mod session_checkpoint;
 mod settings;
 mod snapshots;
@@ -11,6 +12,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // The feature-frozen edition intentionally uses GitHub Releases instead of a self-updater.
         .setup(|app| {
+            let local_bridge_state = local_bridge::LocalBridgeState::new(app.handle())
+                .expect("local bridge token initialization failed");
+            app.manage(local_bridge_state.clone());
+            local_bridge::start(app.handle().clone(), local_bridge_state);
             // SPEC §5 hot-update: refresh adapters at startup and every 6h (best-effort, off the UI thread).
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -52,7 +57,8 @@ pub fn run() {
             snapshots::snapshot_delete,
             session_checkpoint::session_checkpoint_save,
             session_checkpoint::session_checkpoint_load,
-            session_checkpoint::session_checkpoint_clear
+            session_checkpoint::session_checkpoint_clear,
+            local_bridge::bridge_complete
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

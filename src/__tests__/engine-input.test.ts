@@ -4786,6 +4786,44 @@ describe('injected engine input hardening', () => {
     ]);
   });
 
+  it('captures Claude ODS prose and excludes the sr-only response heading', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    mountProseMirrorComposer(env);
+    env.sendButton?.setAttribute('aria-label', 'Send message');
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+    send(handler, 'read ODS', 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    env.input.replaceChildren();
+
+    const article = new ReplyElement(env.document, 'article');
+    article.setAttribute('data-testid', 'assistant-message');
+    article.setAttribute('data-is-streaming', 'false');
+    article.setAttribute('data-reply-tail', 'text');
+    const heading = new ReplyElement(env.document, 'h3', 'Claude responded: hidden title');
+    heading.setAttribute('class', 'sr-only');
+    article.appendChild(heading);
+    const words = new ReplyElement(env.document, 'div');
+    words.setAttribute('data-reply-words', 'true');
+    const prose = new ReplyElement(env.document, 'div');
+    prose.setAttribute('data-ods', 'Prose');
+    const markdown = new ReplyElement(env.document, 'div');
+    markdown.setAttribute('class', 'standard-markdown');
+    markdown.appendChild(new ReplyElement(env.document, 'p', 'ODS answer'));
+    prose.appendChild(markdown);
+    words.appendChild(prose);
+    article.appendChild(words);
+    article.appendChild(new ReplyElement(env.document, 'div', 'actions'));
+    env.document.body.appendChild(article);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(env.emitted.filter(m => m.action.startsWith('RESPONSE_'))).toEqual([
+      { v: 1, action: 'RESPONSE_CHUNK', provider: 'claude', payload: 'ODS answer' },
+      { v: 1, action: 'RESPONSE_DONE', provider: 'claude', payload: 'ODS answer' },
+    ]);
+  });
+
   it('does not treat Claude user prose or tool status as an assistant reply', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });

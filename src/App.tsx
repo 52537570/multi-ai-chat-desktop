@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AI_PROVIDERS, CHAT_MODES, DEFAULT_FREE_TARGET_PROVIDERS } from '../shared/constants';
 import type { AIProvider, BridgeMessage, ChatMode, ProviderState, WorkflowPresetId } from '../shared/types';
 import { startBridgePull, resetProviderBootState } from './bridge/pull';
+import { registerLocalBridgeListener, type BridgeWorkflowResult, type LocalBridgeListenerHandlers } from './bridge/localBridgeListener';
 import { isRenderableResponseMessage } from './bridge/render';
 import { publishBridgeMessage } from './bridge/bus';
 import { EchoPanel } from './dev/EchoPanel';
@@ -148,6 +149,12 @@ interface Bubble {
   final?: boolean;
   truncated?: boolean;
   modeRole?: string;
+}
+
+interface SendOptions {
+  mode?: ChatMode;
+  providers?: AIProvider[];
+  waitForCompletion?: boolean;
 }
 
 const PROVIDERS = Object.keys(AI_PROVIDERS) as AIProvider[];
@@ -303,6 +310,8 @@ export default function App() {
   const [activeSessionId, setActiveSessionId] = useState(initialConversation.active.id);
   const [sessionSidebarCollapsed, setSessionSidebarCollapsed] = useState(loadSessionSidebarCollapsed);
   const [messages, setMessages] = useState<Bubble[]>(() => bubblesFromSession(initialConversation.active));
+  const messagesRef = useRef<Bubble[]>(messages);
+  const bridgeHandlersRef = useRef<LocalBridgeListenerHandlers>();
   const [workflowStatus, setWorkflowStatus] = useState('');
   const [mode, setMode] = useState<ChatMode>(initialConversation.active.mode);
   const [presetId, setPresetId] = useState<WorkflowPresetId>(initialConversation.active.presetId ?? initialConversation.active.mode);
@@ -482,6 +491,10 @@ export default function App() {
   useEffect(() => {
     statesRef.current = states;
   }, [states]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   useEffect(() => {
     userHiddenRef.current = userHidden;
@@ -1540,8 +1553,9 @@ export default function App() {
 
   const executeSend = async (
     trimmed: string, snapshotId: string, workflowTargets: AIProvider[] | undefined, skippedTargets: AIProvider[], isCurrent: () => boolean,
+    runMode: ChatMode = mode, runPresetId: WorkflowPresetId = presetId,
   ) => {
-    const brainstorm = presetId === 'brainstorm';
+    const brainstorm = runPresetId === 'brainstorm';
     const previousWorkflowExecution = workflowExecutionTailRef.current;
     let releaseWorkflowExecution = () => {};
     workflowExecutionTailRef.current = new Promise<void>((resolve) => {
@@ -1550,24 +1564,24 @@ export default function App() {
     await previousWorkflowExecution;
     try {
       if (!isCurrent()) return;
-      if (mode === 'free') {
-        const brainstormRoles = brainstorm ? defaultRolesForPreset(mode, presetId, settingsRef.current.modeRoles) : undefined;
+      if (runMode === 'free') {
+        const brainstormRoles = brainstorm ? defaultRolesForPreset(runMode, runPresetId, settingsRef.current.modeRoles) : undefined;
         autoFocusRunCandidate(brainstormRoles ? Object.values(brainstormRoles)[0] : workflowTargets?.[0]);
       }
       const replayContext =
         replayContextSessionRef.current?.sessionId === activeSessionId ? replayContextSessionRef.current : undefined;
-      setProcessTrace(createProcessTrace(mode, workflowTargets ?? [], localeRef.current, presetId, skippedTargets));
+      setProcessTrace(createProcessTrace(runMode, workflowTargets ?? [], localeRef.current, runPresetId, skippedTargets));
       const workflowStartedAt = Date.now();
       const snapshotSettings = settingsRef.current;
-      const workflowRoles = defaultRolesForPreset(mode, presetId, snapshotSettings.modeRoles);
-      recordEventLog(eventFromWorkflowStart(mode, trimmed.length, workflowTargets?.length));
+      const workflowRoles = defaultRolesForPreset(runMode, runPresetId, snapshotSettings.modeRoles);
+      recordEventLog(eventFromWorkflowStart(runMode, trimmed.length, workflowTargets?.length));
       const result = await runWorkflow({
         isCurrent,
         text: trimmed,
         context: replayContext?.context,
         pendingContextProviders: replayContext?.pending,
-        mode,
-        presetId,
+        mode: runMode,
+        presetId: runPresetId,
         roles: workflowRoles,
         targets: workflowTargets,
         activeProviders: activeProvidersForStandby(snapshotSettings.standbyProvider),
@@ -1582,15 +1596,15 @@ export default function App() {
         responseLanguagePolicy: createResponseLanguagePolicy(snapshotSettings.responseLanguage, localeRef.current),
       });
       if (!isCurrent()) return;
-      const blockedPreflight = preflightFromResult(mode, result, presetId);
+      const blockedPreflight = preflightFromResult(runMode, result, runPresetId);
       if (blockedPreflight) {
         recordEventLog(
-          eventFromWorkflowPreflightBlocked(mode, blockedPreflight.result.unavailable.length + blockedPreflight.result.aliased.length),
+          eventFromWorkflowPreflightBlocked(runMode, blockedPreflight.result.unavailable.length + blockedPreflight.result.aliased.length),
         );
         setPreflight(blockedPreflight);
         setProcessTrace((current) => (current?.steps.length === 0 ? undefined : current));
       }
-      recordEventLog(eventFromWorkflowSettled(mode, Date.now() - workflowStartedAt));
+      recordEventLog(eventFromWorkflowSettled(runMode, Date.now() - workflowStartedAt));
       setStepTimeout(undefined);
       setCheckpoint(undefined);
       setCheckpointDraft('');
@@ -1649,23 +1663,26 @@ export default function App() {
     return true;
   };
 
-  const send = async (trimmed: string): Promise<boolean> => {
+  const send = async (trimmed: string, options: SendOptions = {}): Promise<boolean> => {
     if (!trimmed || currentSessionRef.current !== activeSessionId) return false;
+    const runMode = options.mode ?? mode;
+    const runPresetId: WorkflowPresetId = runMode;
+    const runTargets = options.providers?.length ? options.providers : targets;
     // Claim the controls before any reset, preflight or previous run can settle.
     const generation = ++workflowExecutionGenerationRef.current;
     const isCurrent = () => generation === workflowExecutionGenerationRef.current && currentSessionRef.current === activeSessionId;
     setIsProcessing(processingAfterSend());
-    const brainstorm = presetId === 'brainstorm';
-    const serialMode = isSerialMode(mode) ? mode as Exclude<ChatMode, 'free'> : undefined;
+    const brainstorm = runPresetId === 'brainstorm';
+    const serialMode = isSerialMode(runMode) ? runMode as Exclude<ChatMode, 'free'> : undefined;
     const modeRoles = settingsRef.current.modeRoles;
     const workflowRoles = brainstorm
-      ? defaultRolesForPreset(mode, presetId, modeRoles)
+      ? defaultRolesForPreset(runMode, runPresetId, modeRoles)
       : serialMode
         ? defaultRolesForPreset(serialMode, undefined, modeRoles)
         : undefined;
     const participants = workflowRoles
       ? [...new Set(Object.values(workflowRoles))]
-      : freeModeTargets(targets, statesRef.current);
+      : freeModeTargets(runTargets, statesRef.current);
 
     if (!(await prepareProviderSessions(participants, isCurrent)) || !isCurrent()) return false;
 
@@ -1679,7 +1696,7 @@ export default function App() {
         );
         if (!isCurrent()) return false;
         if (!result.ok) {
-          recordEventLog(eventFromWorkflowPreflightBlocked(mode, result.unavailable.length + result.aliased.length));
+          recordEventLog(eventFromWorkflowPreflightBlocked(runMode, result.unavailable.length + result.aliased.length));
           setPreflight({ mode: brainstorm ? 'brainstorm' : serialMode!, result });
           setIsProcessing(false);
           return false;
@@ -1694,11 +1711,11 @@ export default function App() {
 
     // A selected provider can become ready while another provider resets.
     // Leave it pending for its own reset before sharing this conversation.
-    const readyTargets = serialGraph ? undefined : freeModeTargets(targets, statesRef.current);
+    const readyTargets = serialGraph ? undefined : freeModeTargets(runTargets, statesRef.current);
     const skippedTargets = readyTargets?.filter((provider) => pendingProviderResetRef.current.has(provider)) ?? [];
     const workflowTargets = readyTargets?.filter((provider) => !skippedTargets.includes(provider));
     if (workflowTargets?.length === 0) {
-      if (skippedTargets.length) setProcessTrace(createProcessTrace(mode, [], localeRef.current, presetId, skippedTargets));
+      if (skippedTargets.length) setProcessTrace(createProcessTrace(runMode, [], localeRef.current, runPresetId, skippedTargets));
       setWorkflowStatus(translate('input.sendFailed'));
       setIsProcessing(false);
       return false;
@@ -1709,7 +1726,9 @@ export default function App() {
     // The composer clears on acceptance, even if Stop cancels this send in the queue.
     const snapshotId = createLinkedSnapshotId();
     appendWorkflowQuestion({ snapshotId, userQuestion: { text: trimmed } });
-    void executeSend(trimmed, snapshotId, workflowTargets, skippedTargets, isCurrent);
+    const execution = executeSend(trimmed, snapshotId, workflowTargets, skippedTargets, isCurrent, runMode, runPresetId);
+    if (options.waitForCompletion) await execution;
+    else void execution;
     return true;
   };
 
@@ -1749,8 +1768,8 @@ export default function App() {
     setProcessTrace((current) => (current ? settleProcessTrace(current) : current));
   };
 
-  const startNewConversation = useCallback(() => {
-    if (isProcessing) return;
+  const startNewConversation = useCallback((force = false) => {
+    if (isProcessing && !force) return;
     const now = Date.now();
     const transition = beginNewConversationSession({
       sessions,
@@ -1778,6 +1797,54 @@ export default function App() {
       activeProviders.filter((provider) => statesRef.current[provider].webview === 'loaded'),
     );
   }, [activeProviders, activeSessionId, isProcessing, messages, mode, presetId, sessions]);
+
+  bridgeHandlersRef.current = {
+    run: async ({ mode: bridgeMode, prompt, providers, newSession }): Promise<BridgeWorkflowResult> => {
+      if (newSession) {
+        const reset = await bridgeHandlersRef.current?.newSession(providers);
+        if (reset?.error) return reset;
+      }
+      const accepted = await send(prompt, { mode: bridgeMode, providers, waitForCompletion: true });
+      if (!accepted) return { mode: bridgeMode, providersOk: [], error: 'workflow was not accepted' };
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+      const transcript = messagesRef.current
+        .map((message) => `${message.role === 'user' ? 'User' : message.authorLabel ?? message.provider ?? 'AI'}: ${message.content}`)
+        .join('\n\n');
+      const summary = [...messagesRef.current].reverse().find((message) => message.role === 'ai')?.content;
+      const providersOk = (providers.length ? providers : Object.keys(statesRef.current))
+        .filter((provider): provider is AIProvider => provider in statesRef.current && isSendable(statesRef.current[provider as AIProvider]));
+      return { mode: bridgeMode, transcript, summary, providersOk, error: undefined };
+    },
+    newSession: async (providers): Promise<BridgeWorkflowResult> => {
+      cancelWorkflow();
+      const selected = providers?.length ? providers : [...DEFAULT_FREE_TARGET_PROVIDERS];
+      const results = await Promise.allSettled(
+        selected
+          .filter((provider) => statesRef.current[provider].webview === 'loaded')
+          .map((provider) => host.provider.newSession(provider)),
+      );
+      const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+      if (failures.length) return { providersOk: [], error: 'one or more provider sessions could not be reset' };
+      startNewConversation(true);
+      return { providersOk: selected };
+    },
+  };
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void registerLocalBridgeListener({
+      run: (request) => bridgeHandlersRef.current?.run(request) ?? Promise.resolve({ providersOk: [], error: 'bridge listener is not ready' }),
+      newSession: (providers) => bridgeHandlersRef.current?.newSession(providers) ?? Promise.resolve({ providersOk: [], error: 'bridge listener is not ready' }),
+    }).then((cleanup) => {
+      if (disposed) cleanup();
+      else unlisten = cleanup;
+    }).catch(() => undefined);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   const selectConversationSession = useCallback(
     (session: ConversationSession) => {

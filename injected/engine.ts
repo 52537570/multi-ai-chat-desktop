@@ -26,6 +26,7 @@ interface AdapterConfig {
   loggedOutDetectors?: Detector[];
   thinkingDetectors?: Detector[];
   stopButtonSelectors?: string[];
+  completedSelectors?: string[];
   inputStrategy: InputStrategyName;
   sendStrategy?: SendStrategy;
   timing?: {
@@ -517,6 +518,7 @@ class InactiveSendOperationError extends Error {
         loggedOutDetectors: candidate.loggedOutDetectors?.filter(supported),
         thinkingDetectors: candidate.thinkingDetectors?.filter(supported),
         stopButtonSelectors: candidate.stopButtonSelectors?.filter(supported),
+        completedSelectors: candidate.completedSelectors?.filter(supported),
       };
       state.adapterVersion = next.adapterVersion;
       if (statusInterval !== undefined) window.clearInterval(statusInterval);
@@ -1581,7 +1583,8 @@ class InactiveSendOperationError extends Error {
     const chatGpt = adapter?.provider === 'chatgpt';
     const omitSelector = meta ? `.hidden, [hidden], ${META_THINKING_STATUS}`
       : chatGpt ? CHATGPT_REPLY_OMISSIONS
-      : adapter?.provider === 'grok' ? '.thinking-container' : undefined;
+      : adapter?.provider === 'grok' ? '.thinking-container'
+      : adapter?.provider === 'claude' ? 'h3.sr-only' : undefined;
     if (!chatGpt && omitSelector && response.closest(omitSelector)) return null;
     if (chatGpt && response.closest(CHATGPT_ACTIONS_AND_THINKING)) return null;
     // A live region can wrap the entire answer. Filter its internal status rows only.
@@ -2016,11 +2019,19 @@ class InactiveSendOperationError extends Error {
   // user message, which carries no copy button. Letting the turn signal reach sendStarted() would
   // make a failed send look accepted and leave the step waiting on a response that never comes.
   function isGenerating(): boolean {
+    if (adapter?.provider === 'claude' && claudeCompletionActionVisible()) return false;
     return (
       isThinking() ||
       (adapter?.provider === 'chatgpt' && chatGptHasStrongActivity(currentChatGptCompletionTurn())) ||
       lastTurnIncomplete()
     );
+  }
+
+  function claudeCompletionActionVisible(): boolean {
+    if (!adapter?.completedSelectors?.length) return false;
+    const response = getLatestResponseCandidate()?.element;
+    const row = response?.closest('article[data-testid="assistant-message"]') ?? response;
+    return Boolean(row && queryFirstVisibleWithin(row, adapter.completedSelectors));
   }
 
   // textContent also returns a label the page has hidden.

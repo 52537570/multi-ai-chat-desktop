@@ -36,6 +36,13 @@ describe('response language policy', () => {
     expect(directive).not.toContain('app interface language fallback');
   });
 
+  it('uses the Simplified Chinese locale in the policy tag and fallback text', () => {
+    const directive = responseLanguageDirective(createResponseLanguagePolicy('auto', 'zh-CN'));
+
+    expect(directive).toContain('interface-locale="zh-CN"');
+    expect(directive).toContain('Simplified Chinese (zh-CN)');
+  });
+
   it('restores the last valid policy tag from a retained snapshot prompt', () => {
     const policy = createResponseLanguagePolicy('auto', 'ja');
     const prompt = [

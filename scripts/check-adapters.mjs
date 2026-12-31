@@ -32,7 +32,7 @@ const expected = {
   },
   claude: {
     schemaVersion: 1,
-    adapterVersion: 6,
+    adapterVersion: 7,
     urls: {
       app: 'https://claude.ai',
       login: 'https://claude.ai/login',
@@ -44,11 +44,12 @@ const expected = {
     chunkDebounceMs: 500,
     inputSelectors: ['.ProseMirror[contenteditable="true"]', '[contenteditable="true"].ProseMirror', 'div.ProseMirror', 'fieldset div[contenteditable="true"]'],
     sendButtonSelectors: ['button[aria-label="Send Message"]', 'button[aria-label="Send message"]', 'button[aria-label="Send"]', 'fieldset button[type="button"]:last-of-type'],
-    responseSelectors: ['[data-testid="assistant-message"] [data-transcript-engine-root]', '[data-cds="AssistantMessage"] [data-perf-reply-text]', '.font-claude-response', '[data-is-streaming] .font-claude-response', '.font-claude-message'],
+    responseSelectors: ['article[data-testid="assistant-message"] [data-reply-words="true"] .standard-markdown', 'article[data-testid="assistant-message"] [data-reply-words="true"] [data-ods="Prose"]', 'article[data-testid="assistant-message"] [data-reply-words="true"]', '[data-testid="assistant-message"] .standard-markdown', '[data-testid="assistant-message"] [data-transcript-engine-root]', '[data-cds="AssistantMessage"] [data-perf-reply-text]', '.font-claude-response', '[data-is-streaming] .font-claude-response', '.font-claude-message'],
     loginDetectors: ['.ProseMirror[contenteditable="true"]', '[contenteditable="true"].ProseMirror'],
     loggedOutDetectors: ['input[type="email"]', 'input[autocomplete="email"]'],
-    thinkingDetectors: ['[data-is-streaming="true"]', 'button[aria-label="Stop Response"]', 'button[aria-label="Stop response"]', 'button[aria-label="Stop"]'],
+    thinkingDetectors: ['article[data-testid="assistant-message"][data-is-streaming="true"]', '[data-is-streaming="true"]', 'button[aria-label="Stop Response"]', 'button[aria-label="Stop response"]', 'button[aria-label="Stop"]'],
     stopButtonSelectors: ['button[aria-label="Stop Response"]', 'button[aria-label="Stop response"]', 'button[aria-label="Stop"]'],
+    completedSelectors: ['.ods-message-actions-outset'],
   },
   gemini: {
     schemaVersion: 1,
@@ -183,6 +184,7 @@ for (const provider of providers) {
   assertEqual(adapter.loggedOutDetectors ?? [], spec.loggedOutDetectors, `${provider}.loggedOutDetectors`);
   assertEqual(adapter.thinkingDetectors ?? [], spec.thinkingDetectors, `${provider}.thinkingDetectors`);
   assertEqual(adapter.stopButtonSelectors ?? [], spec.stopButtonSelectors, `${provider}.stopButtonSelectors`);
+  if (spec.completedSelectors) assertEqual(adapter.completedSelectors ?? [], spec.completedSelectors, `${provider}.completedSelectors`);
 }
 
 const grokAdapter = adapters.grok;

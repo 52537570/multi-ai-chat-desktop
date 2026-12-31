@@ -102,6 +102,10 @@
       "type": "array",
       "items": { "type": "string", "minLength": 1 }
     },
+    "completedSelectors": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
     "inputStrategy": {
       "enum": ["default", "prosemirror-paste", "quill-angular"]
     },

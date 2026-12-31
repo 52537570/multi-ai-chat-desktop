@@ -50,6 +50,8 @@ pub struct Adapter {
     pub thinking_detectors: Vec<Detector>,
     #[serde(rename = "stopButtonSelectors", default)]
     pub stop_button_selectors: Vec<String>,
+    #[serde(rename = "completedSelectors", default)]
+    pub completed_selectors: Vec<String>,
     #[serde(rename = "inputStrategy")]
     pub input_strategy: String,
     #[serde(rename = "sendStrategy")]

@@ -2053,6 +2053,25 @@ pub async fn connections_get(webview: tauri::Webview) -> Result<Vec<ProviderStat
     Ok(states)
 }
 
+pub(crate) fn connections_snapshot() -> Vec<ProviderState> {
+    let guard = match runtime().lock() {
+        Ok(guard) => guard,
+        Err(_) => return Vec::new(),
+    };
+    adapters::all_provider_states()
+        .into_iter()
+        .map(|provider| {
+            guard.states.get(&provider).cloned().unwrap_or_else(|| {
+                let mut state = state_with(&provider, "none", "unknown", "unknown", false);
+                if adapters::broken_adapters().contains(&provider) {
+                    state.adapter = "broken".into();
+                }
+                state
+            })
+        })
+        .collect()
+}
+
 /// Dev-only stdout logger for the M1 live-gate harness.
 #[tauri::command]
 pub async fn dev_log(

@@ -49,6 +49,13 @@ describe('M0 shared constants and adapter seeds', () => {
     expect(chatgpt.timing.chunkDebounceMs).toBe(800);
 
     expect(claude.schemaVersion).toBe(1);
+    expect(claude.adapterVersion).toBe(7);
+    expect(claude.responseSelectors.slice(0, 4)).toEqual([
+      'article[data-testid="assistant-message"] [data-reply-words="true"] .standard-markdown',
+      'article[data-testid="assistant-message"] [data-reply-words="true"] [data-ods="Prose"]',
+      'article[data-testid="assistant-message"] [data-reply-words="true"]',
+      '[data-testid="assistant-message"] .standard-markdown',
+    ]);
     expect(claude.inputStrategy).toBe('prosemirror-paste');
     expect(claude.timing.doneDelayMs).toBe(5000);
     expect(claude.timing.chunkDebounceMs).toBe(500);
