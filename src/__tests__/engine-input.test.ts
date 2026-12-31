@@ -4677,7 +4677,20 @@ describe('injected engine input hardening', () => {
       reply.turn.setAttribute('data-is-streaming', 'true');
     };
     const handler = await installEngine(env);
-    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+    const legacyResponseSelector = layout === 'cds'
+      ? '[data-cds="AssistantMessage"] [data-perf-reply-text]'
+      : layout === 'legacy'
+        ? '.font-claude-response'
+        : layout === 'transcript'
+          ? '[data-testid="assistant-message"] [data-transcript-engine-root]'
+          : '[data-testid="assistant-message"] [data-perf-reply-text]';
+    dispatchAdapter(handler, {
+      ...claudeAdapterSeed,
+      provider: 'claude',
+      inputStrategy: 'prosemirror-paste',
+      sendStrategy: 'click',
+      responseSelectors: [legacyResponseSelector],
+    });
 
     send(handler, 'Current prompt', 'claude');
     await flushMicrotasks();
@@ -4699,7 +4712,7 @@ describe('injected engine input hardening', () => {
     expect(payloads.every(message => ['Partial answer', 'Complete answer'].includes(String(message.payload)))).toBe(true);
   });
 
-  it.each([5, 6])('keeps unmarked siblings beside one Claude v%s reply-text fragment', async (version) => {
+  it.each([5, 7])('keeps unmarked siblings beside one Claude v%s reply-text fragment', async (version) => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });
     mountProseMirrorComposer(env);

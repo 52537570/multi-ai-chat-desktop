@@ -1666,7 +1666,7 @@ export default function App() {
   const send = async (trimmed: string, options: SendOptions = {}): Promise<boolean> => {
     if (!trimmed || currentSessionRef.current !== activeSessionId) return false;
     const runMode = options.mode ?? mode;
-    const runPresetId: WorkflowPresetId = runMode;
+    const runPresetId: WorkflowPresetId = options.mode ? runMode : presetId;
     const runTargets = options.providers?.length ? options.providers : targets;
     // Claim the controls before any reset, preflight or previous run can settle.
     const generation = ++workflowExecutionGenerationRef.current;
