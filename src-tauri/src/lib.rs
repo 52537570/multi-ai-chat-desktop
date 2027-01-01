@@ -1,3 +1,5 @@
+use tauri::Manager;
+
 mod adapters;
 mod bridge;
 mod local_bridge;
