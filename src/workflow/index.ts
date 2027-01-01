@@ -9,6 +9,7 @@ import { abortWorkflow, checkAborted, getInFlightProviders } from './cancel';
 import { emitSystemError, sendWorkflowStatus } from './events';
 import { executeGraph, preflightGraph, workflowGraphs } from './graph';
 import type { PreflightResult } from './preflight';
+import type { PromptCharLimits } from './promptBudget';
 import { prepareWorkflowRun } from './runtime';
 import type { ResponseLanguagePolicy } from './responseLanguage';
 import { isProviderPageReloadedError } from './providerResponse';
@@ -38,6 +39,7 @@ export interface RunWorkflowParams {
   onSnapshotComplete?: (snapshot: ExecutionSnapshot) => void;
   onError?: (message: string) => void;
   responseLanguagePolicy?: ResponseLanguagePolicy;
+  promptCharLimits?: PromptCharLimits;
 }
 
 export type RunWorkflowResult = { ok: true } | { ok: false; preflight: PreflightResult };
@@ -90,6 +92,7 @@ async function runPreparedWorkflow({
   onSnapshotComplete,
   onError,
   responseLanguagePolicy,
+  promptCharLimits,
 }: RunWorkflowParams): Promise<RunWorkflowResult> {
   const snapshotOptions = {
     enabled: snapshotPersistence,
@@ -112,7 +115,7 @@ async function runPreparedWorkflow({
       ...(appVersion ? { appVersion } : {}),
     };
     const graph = workflowGraphs[presetId === 'brainstorm' ? presetId : mode];
-    const common = { text, context, pendingContextProviders, checkpoints, locale, responseLanguagePolicy };
+    const common = { text, context, pendingContextProviders, checkpoints, locale, responseLanguagePolicy, promptCharLimits };
     if (graph.preflight.kind === 'free') {
       const snapshot = await host.connections.get();
       if (isCurrent?.() === false) return { ok: true };

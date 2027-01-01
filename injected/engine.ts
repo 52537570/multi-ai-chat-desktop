@@ -415,6 +415,7 @@ class InactiveSendOperationError extends Error {
   let chatGptResponseGenerationObserved = false;
   let lastChunkTime = 0;
   let lastActivatedInput: Element | null = null;
+  let lengthRejectionBaseline: Set<Element> | undefined;
   let chatGptTerminalGate: ChatGptTerminalGateState = emptyChatGptTerminalGate();
 
   window.__MAC_ENGINE__ = {
@@ -1086,6 +1087,7 @@ class InactiveSendOperationError extends Error {
   ) {
     if (!isActiveSendOperation(sendOperation) || !waitingForResponse || !adapter) return;
     if (abortAutomationForChallenge(originalAdapter.provider, true, 'send', sendOperation)) return;
+    if (rejectOverlongMessage(adapter.provider, sendOperation)) return;
     if (sendStarted(adapter)) return;
     // A converted paste can remain visible while the site accepts the upload. Never click it twice.
     if (claudeComposerDraft?.pastedAttachment && firstAttempt.ok) return;
@@ -1172,6 +1174,7 @@ class InactiveSendOperationError extends Error {
       return;
     }
     if (abortAutomationForChallenge(activeAdapter.provider, true, 'send', sendOperation)) return;
+    if (rejectOverlongMessage(activeAdapter.provider, sendOperation)) return;
     if (sendStarted(activeAdapter)) return;
     if (activeAdapter.provider === 'chatgpt' && providerStillGeneratingBeforeSend(activeAdapter.provider)) {
       logEngine('chatgpt final send fallback suppressed: native generation is visible');
@@ -1235,6 +1238,7 @@ class InactiveSendOperationError extends Error {
         return;
       }
       if (abortAutomationForChallenge(adapter.provider, true, 'send', sendOperation)) return;
+      if (rejectOverlongMessage(adapter.provider, sendOperation)) return;
       if (sendStarted(adapter)) return;
       const finalInput = querySendInput(adapter);
       if (adapter.provider === 'chatgpt') {
@@ -1341,6 +1345,7 @@ class InactiveSendOperationError extends Error {
             return { ok: false, path: 'button-click', detail: 'provider resumed generation before activation' };
           }
           lastActivatedInput = liveInput;
+          lengthRejectionBaseline ??= new Set(visibleLengthRejections());
           const clicked = clickElement(sendBtn, `${activeAdapter.provider} send button`);
           logEngine(`${activeAdapter.provider} send path: button-click${clicked ? '' : ' failed; falling back to enter'}`);
           if (clicked) return { ok: true, path: 'button-click' };
@@ -1377,6 +1382,7 @@ class InactiveSendOperationError extends Error {
       return { ok: false, path: 'enter-key', detail: 'provider resumed generation before activation' };
     }
     lastActivatedInput = liveInput;
+    lengthRejectionBaseline ??= new Set(visibleLengthRejections());
     const ok = dispatchEnter(liveInput);
     logEngine(`${activeAdapter.provider} send path: enter-key${ok ? '' : ' failed'}`);
     return { ok, path: 'enter-key', detail: ok ? undefined : 'enter key dispatch failed' };
@@ -2494,8 +2500,28 @@ class InactiveSendOperationError extends Error {
     chatGptUserTurnAnchorLatched = false;
     chatGptResponseGenerationObserved = false;
     lastActivatedInput = null;
+    lengthRejectionBaseline = undefined;
     lastGrokThinking = undefined;
     resetChatGptTerminalGate();
+  }
+
+  function visibleLengthRejections(): Element[] {
+    const notices = document.querySelectorAll(
+      '[role="alert"], [role="status"], [data-testid*="error"], [data-testid*="toast"], [data-sonner-toast], .text-token-text-error',
+    );
+    return Array.from(notices).filter((notice) => {
+      if (notice.closest('[data-message-author-role], [contenteditable="true"], [hidden], [aria-hidden="true"]')) return false;
+      const text = notice.textContent?.trim() ?? '';
+      return text.length <= 300 && isElementVisible(notice) &&
+        /[你您]提交的(?:消息|訊息)[过過][长長]|(?:the message you submitted (?:was|is)|your message is) too long|message exceeds the (?:maximum )?(?:length|character) limit/i.test(text);
+    });
+  }
+
+  function rejectOverlongMessage(provider: AIProvider, operation: number): boolean {
+    const baseline = lengthRejectionBaseline;
+    if (!baseline || lastResponseText || !visibleLengthRejections().some((notice) => !baseline.has(notice))) return false;
+    doneWithError(`${provider} rejected the message as too long. Shorten it before sending again.`, provider, operation);
+    return true;
   }
 
   function doneWithError(reason: string, providerHint?: AIProvider, sendOperation?: number) {
@@ -2538,6 +2564,7 @@ class InactiveSendOperationError extends Error {
     }
     const observer = new MutationObserver(() => {
       if (!waitingForResponse) return;
+      if (adapter && activeSendOperation !== undefined && rejectOverlongMessage(adapter.provider, activeSendOperation)) return;
       recordGrokGenerationActivity();
       // Latch generation before the thinking return, so a reply that lands as thinking
       // clears is still readable. The observer otherwise never reaches the text read.

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AIProvider, BridgeMessage, ProviderState } from '../../shared/types';
+import { toSimplifiedChinese } from '../../shared/simplifyChinese';
 import {
   AI_PROVIDERS,
+  ALL_AI_PROVIDERS,
   BRAINSTORM_ROUND_COUNT,
   brainstormPhaseForRound,
   DEFAULT_CODING_ROLES,
@@ -45,7 +47,8 @@ import {
   hasWaiter,
 } from '../workflow/waitForResponse';
 import { resetWorkflowRuntimeForTests, runWorkflow } from '../workflow';
-import { createResponseLanguagePolicy } from '../workflow/responseLanguage';
+import { DEFAULT_PROMPT_CHAR_LIMIT } from '../workflow/promptBudget';
+import { createResponseLanguagePolicy, responseLanguageDirective } from '../workflow/responseLanguage';
 import { createProcessTrace, reduceProcessTraceEvent } from '../ui/processTraceModel';
 import { activeProvidersForStandby, normalizeSettings } from '../ui/settingsModel';
 
@@ -517,10 +520,12 @@ describe('workflow engine', () => {
     expectedOrder.forEach((provider, index) => {
       const round = Math.floor(index / baseOrder.length) + 1;
       const speakerPosition = (index % baseOrder.length) + 1;
-      const history = expectedOrder.slice(0, index).map((priorProvider, priorIndex) => ({
+      const priorSpeakers = expectedOrder.slice(0, index);
+      const windowStart = priorSpeakers.lastIndexOf(provider) + 1;
+      const history = priorSpeakers.slice(windowStart).map((priorProvider, offset) => ({
         name: AI_PROVIDERS[priorProvider].name,
-        round: Math.floor(priorIndex / baseOrder.length) + 1,
-        text: `answer-${priorIndex + 1}`,
+        round: Math.floor((windowStart + offset) / baseOrder.length) + 1,
+        text: `answer-${windowStart + offset + 1}`,
       }));
       expect(prompts[index]).toBe(
         PROMPTS.brainstorm.buildPrompt('Invent a better new-user tutorial', round, speakerPosition, provider, history),
@@ -1576,7 +1581,7 @@ describe('workflow engine', () => {
     expect(host.provider.send).not.toHaveBeenCalled();
   });
 
-  it('roundtable runs 5x4 with exact history growth and round labels', async () => {
+  it('roundtable runs 5x4 with only the other speakers since each provider last spoke', async () => {
     const historyLengths: number[] = [];
     const statuses: string[] = [];
     const roleLabels: string[] = [];
@@ -1603,13 +1608,92 @@ describe('workflow engine', () => {
     unsubscribe();
     buildPromptSpy.mockRestore();
     expect(host.provider.send).toHaveBeenCalledTimes(20);
-    expect(historyLengths).toEqual(Array.from({ length: 20 }, (_, index) => index));
-    expect(terminalHistory).toHaveLength(20);
+    expect(historyLengths).toEqual(Array.from({ length: 20 }, (_, index) => Math.min(index, 3)));
+    expect(terminalHistory?.map((item) => item.text)).toEqual(['round-answer-17', 'round-answer-18', 'round-answer-19']);
     expect(roleLabels.slice(0, 5)).toEqual(['Round 1', 'Round 1', 'Round 1', 'Round 1', 'Round 2']);
     for (const label of ['Opening positions', 'Cross-examination', 'Deepening the debate', 'Core convergence', 'Final synthesis']) {
       expect(statuses.some((status) => status.includes(label))).toBe(true);
     }
     expect(statuses.join('\n')).not.toMatch(/第\d+輪|開場立論|交叉質疑|攻防深化|核心收斂|真理浮現/);
+  });
+
+  it.each<AIProvider>(['chatgpt', 'claude', 'gemini', 'qwen', 'doubao'])(
+    'budgets all 20 long roundtable prompts with %s in the final seat',
+    async (fourth) => {
+      const [first, second, third] = providers.filter((provider) => provider !== fourth);
+      const roles = { first, second, third, fourth };
+      const text = '原始议题完整保留。\n请结合供需与政策说明结论。';
+      const policy = createResponseLanguagePolicy('auto', 'zh-CN');
+      const directive = responseLanguageDirective(policy);
+      vi.mocked(host.connections.get).mockResolvedValue(ALL_AI_PROVIDERS.map((provider) => state(provider)));
+      vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+        const reply = String(vi.mocked(host.provider.send).mock.calls.length).padStart(2, '0');
+        publishBridgeMessage(done(provider, 'reply-' + reply + '-start\n' + '有效论点与数据。'.repeat(620) + '\nreply-' + reply + '-end'));
+      });
+
+      await runWorkflow({ text, mode: 'roundtable', roles, locale: 'zh-CN', responseLanguagePolicy: policy });
+
+      const calls = vi.mocked(host.provider.send).mock.calls;
+      expect(calls).toHaveLength(20);
+      for (const [, prompt] of calls) {
+        expect(prompt.length).toBeLessThanOrEqual(DEFAULT_PROMPT_CHAR_LIMIT);
+        expect(prompt.startsWith(directive + '\n\n')).toBe(true);
+        expect(prompt).toContain(text);
+      }
+      const [lastProvider, lastPrompt] = calls[19];
+      expect(lastProvider).toBe(fourth);
+      const finalInstructions = toSimplifiedChinese(PROMPTS.roundtable.buildPrompt(text, 5, providerName(fourth), []));
+      expect(lastPrompt.startsWith(directive + '\n\n' + finalInstructions)).toBe(true);
+      expect(lastPrompt).not.toContain('reply-16-start');
+      expect(lastPrompt).toMatch(/reply-17-start[\s\S]*reply-17-end[\s\S]*reply-18-start[\s\S]*reply-18-end[\s\S]*reply-19-start[\s\S]*reply-19-end/);
+      expect(lastPrompt).toMatch(/\[已精简 \d+ 字\]/);
+    },
+  );
+
+  it('shares the budget across all providers, preserving the question and reporting an oversized protected prompt', async () => {
+    const targets = [...ALL_AI_PROVIDERS];
+    const text = 'Retain the complete user question.';
+    const context = 'context-head' + 'x'.repeat(13_000) + 'context-tail';
+    const promptCharLimits = normalizeSettings({ promptCharLimits: { qwen: 1500, doubao: 8, claude: -1, unknown: 500 } }).promptCharLimits;
+    expect(promptCharLimits).toEqual({ qwen: 1500, doubao: 8 });
+    vi.mocked(host.connections.get).mockResolvedValue(targets.map((provider) => state(provider)));
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => { publishBridgeMessage(done(provider)); });
+    const pendingContextProviders = new Set(targets);
+
+    await runWorkflow({ text, context, pendingContextProviders, mode: 'free', targets, activeProviders: targets, promptCharLimits });
+
+    const calls = vi.mocked(host.provider.send).mock.calls;
+    expect(calls.map(([provider]) => provider)).toEqual(targets.filter((provider) => provider !== 'doubao'));
+    for (const [provider, prompt] of calls) {
+      expect(prompt.length).toBeLessThanOrEqual(provider === 'qwen' ? 1500 : DEFAULT_PROMPT_CHAR_LIMIT);
+      expect(prompt).toMatch(/context-head[\s\S]*\[已精简 \d+ 字\][\s\S]*context-tail/);
+      expect(prompt.endsWith(text)).toBe(true);
+    }
+    expect([...pendingContextProviders]).toEqual(['doubao']);
+    expect(getLastSnapshot()?.steps.find((step) => step.provider === 'doubao')).toMatchObject({
+      status: 'error', outputRef: { text: expect.stringContaining('exceeds the message limit') },
+    });
+  });
+
+  it('references replies already available to a repeated debate provider and relays the new reply to other providers', async () => {
+    const roles = { ...DEFAULT_DEBATE_ROLES, judge: 'claude' as const };
+    const replies = ['opening arguments', 'objections', 'judgment', 'synthesis'];
+    vi.mocked(host.provider.send).mockImplementation(async (provider) => {
+      publishBridgeMessage(done(provider, replies[vi.mocked(host.provider.send).mock.calls.length - 1]));
+    });
+
+    await runWorkflow({ text: 'debate question', mode: 'debate', roles, locale: 'zh-CN' });
+
+    const calls = vi.mocked(host.provider.send).mock.calls;
+    expect(calls).toHaveLength(4);
+    const [, judgePrompt] = calls[2];
+    expect(judgePrompt.match(/\[参见本次会话中的前文\]/g)).toHaveLength(2);
+    expect(judgePrompt).not.toContain('opening arguments');
+    expect(judgePrompt).not.toContain('objections');
+    const [, summaryPrompt] = calls[3];
+    expect(summaryPrompt).toContain('opening arguments');
+    expect(summaryPrompt).toContain('objections');
+    expect(summaryPrompt).toContain('judgment');
   });
 
   it('coding runs the eight ported steps with distinct turns for repeated providers', async () => {

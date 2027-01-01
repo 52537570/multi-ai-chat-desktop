@@ -1598,6 +1598,7 @@ export default function App() {
         onSnapshotSaveFailed,
         snapshotRedactionTier: snapshotSettings.snapshotRedactionTier,
         responseLanguagePolicy: createResponseLanguagePolicy(snapshotSettings.responseLanguage, localeRef.current),
+        promptCharLimits: snapshotSettings.promptCharLimits,
       });
       if (!isCurrent()) return { error: 'workflow was interrupted' };
       if (!result.ok) error = 'workflow preflight failed';
@@ -2366,6 +2367,7 @@ export default function App() {
               ref={replayPanelRef}
               locale={locale}
               responseLanguagePolicy={createResponseLanguagePolicy(appSettings.responseLanguage, locale)}
+              promptCharLimits={appSettings.promptCharLimits}
               activeProviders={activeProviders}
               processing={isProcessing}
               onReplayPreparing={startReplayPreparation}

@@ -171,7 +171,7 @@ describe('workflow graph foundation', () => {
     expect(statuses[statuses.length - 1]).toBe('');
   });
 
-  it('executes twelve Brainstorm rounds with four rotating speakers and full prior history', async () => {
+  it('executes twelve Brainstorm rounds with four rotating speakers and incremental history', async () => {
     const order: AIProvider[] = [];
     const prompts: string[] = [];
     const roleLabels: string[] = [];
@@ -206,10 +206,12 @@ describe('workflow graph foundation', () => {
     expectedOrder.forEach((provider, index) => {
       const round = Math.floor(index / baseOrder.length) + 1;
       const speakerPosition = (index % baseOrder.length) + 1;
-      const history = expectedOrder.slice(0, index).map((priorProvider, priorIndex) => ({
+      const priorSpeakers = expectedOrder.slice(0, index);
+      const windowStart = priorSpeakers.lastIndexOf(provider) + 1;
+      const history = priorSpeakers.slice(windowStart).map((priorProvider, offset) => ({
         name: AI_PROVIDERS[priorProvider].name,
-        round: Math.floor(priorIndex / baseOrder.length) + 1,
-        text: `answer-${priorIndex + 1}`,
+        round: Math.floor((windowStart + offset) / baseOrder.length) + 1,
+        text: `answer-${windowStart + offset + 1}`,
       }));
       expect(prompts[index]).toBe(
         PROMPTS.brainstorm.buildPrompt('Design a calmer onboarding flow', round, speakerPosition, provider, history),

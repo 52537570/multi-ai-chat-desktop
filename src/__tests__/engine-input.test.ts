@@ -1856,6 +1856,51 @@ describe('injected engine input hardening', () => {
     );
   });
 
+  it.each(['你提交的消息过长，请缩短后重新发送。', 'The message you submitted was too long.'])(
+    'reports a new length rejection instead of retrying after the composer clears (%s)',
+    async (message) => {
+      vi.useFakeTimers();
+      const env = createEnv({ inputKind: 'textarea' });
+      if (env.sendButton) env.sendButton.onClick = () => {
+        env.input.setVisibleText('');
+        const alert = new FakeElement(env.document, 'div', message);
+        alert.setAttribute('role', 'alert');
+      };
+      const handler = await installEngine(env);
+      dispatchAdapter(handler, { provider: 'chatgpt' });
+
+      send(handler, 'long prompt', 'chatgpt');
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + CHATGPT_INITIAL_SEND_CONFIRMATION_DELAY_MS);
+
+      expect(env.sendButton?.clickCount).toBe(1);
+      expect(keyEventCount(env.input)).toBe(0);
+      expect(errorDone(env)?.payload).toBe('[Error: chatgpt rejected the message as too long. Shorten it before sending again.]');
+    },
+  );
+
+  it('ignores an old length alert and length-error wording inside a user message', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const oldAlert = new FakeElement(env.document, 'div', 'The message you submitted was too long.');
+    oldAlert.setAttribute('role', 'alert');
+    if (env.sendButton) env.sendButton.onClick = () => {
+      env.input.setVisibleText('');
+      const turn = new FakeElement(env.document, 'div');
+      turn.setAttribute('data-message-author-role', 'user');
+      const quotedError = new FakeElement(env.document, 'div', 'The message you submitted was too long.');
+      quotedError.setAttribute('role', 'status');
+      turn.appendChild(quotedError);
+    };
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { provider: 'chatgpt' });
+
+    send(handler, 'next prompt', 'chatgpt');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + CHATGPT_INITIAL_SEND_CONFIRMATION_DELAY_MS);
+
+    expect(env.sendButton?.clickCount).toBe(1);
+    expect(errorDone(env)?.payload).toBe('[Error: chatgpt send could not be confirmed; composer cleared before a matching user turn appeared]');
+  });
+
   it('accepts a cleared ChatGPT composer only after the matching user turn appears', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });

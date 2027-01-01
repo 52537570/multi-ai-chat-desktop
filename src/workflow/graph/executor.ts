@@ -7,6 +7,7 @@ import { abortWorkflow, checkAborted, getInFlightProviders, onWorkflowAbort } fr
 import { awaitCheckpoint } from '../checkpoint';
 import { sendRoleAssignment, sendWorkflowStatus } from '../events';
 import { fillAndAwaitNativeSend } from '../nativeEdit';
+import { assertPromptWithinLimit, fitPromptSections, promptCharLimit, type PromptCharLimits } from '../promptBudget';
 import { providerResponseError, ProviderResponseError } from '../providerResponse';
 import { reserveProviderTurn, sendAndWait } from '../sendAndWait';
 import { prependResponseLanguagePolicy, type ResponseLanguagePolicy } from '../responseLanguage';
@@ -55,11 +56,13 @@ interface ExecutionContext {
   outputs: Map<NodeId, StepOutput>;
   aggregates: Map<string, string>;
   histories: Map<string, HistoryItem[]>;
+  deliveredOutputs: Map<AIProvider, Set<NodeId>>;
   loopValues: Map<string, unknown>;
   loopIterations: Map<string, number>;
   checkpoints: boolean;
   locale: Locale;
   responseLanguagePolicy?: ResponseLanguagePolicy;
+  promptCharLimits?: PromptCharLimits;
   completed: Set<NodeId>;
   ready: Set<NodeId>;
   evaluatedEdges: Set<number>;
@@ -182,11 +185,13 @@ function createExecutionContext(graph: WorkflowGraph, params: ExecuteGraphParams
     outputs: new Map(),
     aggregates: new Map(),
     histories: new Map(),
+    deliveredOutputs: new Map(),
     loopValues: new Map(),
     loopIterations: new Map(),
     checkpoints: params.checkpoints === true,
     locale: params.locale ?? 'en',
     responseLanguagePolicy: params.responseLanguagePolicy,
+    promptCharLimits: params.promptCharLimits,
     completed: new Set(),
     ready: new Set(),
     evaluatedEdges: new Set(),
@@ -246,7 +251,10 @@ function prepareStepNode(
   options: { fanoutChild?: boolean } = {},
 ): PreparedNode {
   const provider = resolveProviderRef(node.provider, context);
-  const prompt = renderPromptSpec(node.prompt, context, nodeId, provider);
+  const limit = promptCharLimit(provider, context.promptCharLimits);
+  const rendered = renderPromptSpec(node.prompt, context, nodeId, provider, limit);
+  const prompt = rendered.prompt;
+  const checkPrompt = (text: string) => assertPromptWithinLimit(text, limit, provider, context.locale);
   if (node.policy === 'freeSendAndWait') {
     return {
       nodeId,
@@ -254,11 +262,14 @@ function prepareStepNode(
         const startedAt = snapshotTimestamp();
         checkAborted();
         let sendError: unknown;
-        const result = await sendAndWait(provider, prompt).catch((error: unknown) => {
+        let result: Awaited<ReturnType<typeof sendAndWait>> | undefined;
+        try {
+          checkPrompt(prompt);
+          result = await sendAndWait(provider, prompt);
+        } catch (error) {
           sendError = error;
-          return undefined;
-        });
-        if (result) confirmContextDelivery(context, provider, prompt, result.response);
+        }
+        if (result) confirmPromptDelivery(context, provider, rendered, prompt, result.response);
         const output = result?.response ?? snapshotErrorText(sendError);
         recordStep({
           nodeId,
@@ -274,7 +285,9 @@ function prepareStepNode(
           checkAborted();
           publishBridgeMessage({
             v: 1, action: 'RESPONSE_DONE', provider, transport: 'local',
-            payload: { status: 'error', text: t(sendError instanceof ResponseTimeoutError ? 'stepTimeout.title' : 'input.sendFailed', context.locale) },
+            payload: { status: 'error', text: prompt.length > limit
+              ? errorText(sendError)
+              : t(sendError instanceof ResponseTimeoutError ? 'stepTimeout.title' : 'input.sendFailed', context.locale) },
           });
         }
         return { nodeId, output: { text: result?.response ?? '', provider, turn: result?.turn } };
@@ -331,6 +344,7 @@ function prepareStepNode(
           }
         }
 
+        checkPrompt(input);
         if (checkpointAction === 'native-edit') {
           sendWorkflowStatus(
             formatI18n(t('workflowStatus.nativeEdit', context.locale), {
@@ -345,7 +359,7 @@ function prepareStepNode(
         const responseError = providerResponseError(provider, result.response);
         if (responseError) throw responseError;
         if (result.turn === -1) publishSkippedStep(provider, context.locale);
-        confirmContextDelivery(context, provider, input, result.response);
+        confirmPromptDelivery(context, provider, rendered, input, result.response);
         recordStep({
           nodeId,
           provider,
@@ -504,16 +518,89 @@ function renderBatchStatus(batch: NodeId[], context: ExecutionContext): string |
   return undefined;
 }
 
-function renderPromptSpec(prompt: PromptSpec, context: ExecutionContext, nodeId: NodeId, provider?: AIProvider): string {
-  const args = prompt.args.map((promptArg) => renderPromptArg(promptArg, context, provider));
-  const rendered = renderRegisteredPrompt(prompt, args, {
+interface RenderedStepPrompt {
+  prompt: string;
+  continuation: string;
+  deliveredOutputs: NodeId[];
+}
+
+interface PromptSection {
+  text: string;
+  priority: number;
+  apply: (text: string) => void;
+  outputId?: NodeId;
+}
+
+function renderPromptSpec(
+  prompt: PromptSpec,
+  context: ExecutionContext,
+  nodeId: NodeId,
+  provider: AIProvider,
+  limit: number,
+): RenderedStepPrompt {
+  const sections: PromptSection[] = [];
+  const args = prompt.args.map((arg) => renderPromptArg(arg, context));
+  const reuseReplies = context.graph.id === 'debate' || context.graph.id === 'consult';
+  const outputOrder = new Map([...context.completed].map((id, index) => [id, index]));
+  prompt.args.forEach((arg, index) => {
+    if (arg.kind === 'input') {
+      const prior = context.pendingContextProviders && !context.pendingContextProviders.has(provider)
+        ? '' : context.conversationContext?.trim() ?? '';
+      args[index] = context.question;
+      if (prior) sections.push({ text: prior, priority: -1, apply: (text) => {
+        args[index] = questionWithConversationContext(context.question, text);
+      } });
+    } else if (arg.kind === 'history') {
+      const history = context.histories.get(arg.name) ?? [];
+      let start = history.length;
+      while (start > 0) {
+        const previous = history[start - 1];
+        if (previous.provider === provider && isSuccessfulResponse(previous.text)) break;
+        start -= 1;
+      }
+      const window = history.slice(start)
+        .filter((item) => item.provider !== provider && (item.text === SKIP_RESPONSE || isSuccessfulResponse(item.text)))
+        .map((item) => ({ ...item }));
+      args[index] = window;
+      window.forEach((item, position) => sections.push({ text: item.text, priority: position, apply: (text) => {
+        item.text = text;
+      } }));
+    } else if (arg.kind === 'output' || arg.kind === 'aggregate') {
+      const outputId = arg.kind === 'output' ? arg.node : undefined;
+      const text = String(args[index] ?? '');
+      const alreadyKnown = reuseReplies && outputId && isSuccessfulResponse(text) && (
+        context.outputs.get(outputId)?.provider === provider || context.deliveredOutputs.get(provider)?.has(outputId)
+      );
+      sections.push({
+        text: alreadyKnown
+          ? context.locale === 'zh-CN' ? '[参见本次会话中的前文]' : '[See the earlier reply in this conversation.]'
+          : text,
+        priority: alreadyKnown ? -2 : outputId ? outputOrder.get(outputId) ?? 0 : 0,
+        outputId: alreadyKnown ? undefined : outputId,
+        apply: (excerpt) => { args[index] = excerpt; },
+      });
+    }
+  });
+  sections.sort((left, right) => right.priority - left.priority);
+  const builderContext = {
     graph: context.graph,
     nodeId,
     provider,
     targets: context.targets,
     locale: context.locale,
-  });
-  return prependResponseLanguagePolicy(rendered, context.responseLanguagePolicy);
+  };
+  const fitted = fitPromptSections(sections.map((section) => section.text), (excerpts) => {
+    sections.forEach((section, index) => section.apply(excerpts[index]));
+    const visibleArgs = args.map((arg) => Array.isArray(arg) ? arg.filter((item) => item.text) : arg);
+    return prependResponseLanguagePolicy(renderRegisteredPrompt(prompt, visibleArgs, builderContext), context.responseLanguagePolicy);
+  }, limit);
+  return {
+    prompt: fitted.prompt,
+    continuation: fitted.excerpts[sections.findIndex((section) => section.priority === -1)] ?? '',
+    deliveredOutputs: reuseReplies ? sections.flatMap(({ outputId, text }, index) =>
+      outputId && fitted.excerpts[index] === text && isSuccessfulResponse(text) ? [outputId] : [],
+    ) : [],
+  };
 }
 
 function renderTextTemplate(template: TextTemplate, context: ExecutionContext, nodeId: NodeId, provider?: AIProvider): string {
@@ -528,17 +615,28 @@ function renderTextTemplate(template: TextTemplate, context: ExecutionContext, n
   });
 }
 
-function confirmContextDelivery(context: ExecutionContext, provider: AIProvider, input: string, output: string): void {
-  if (!context.pendingContextProviders?.has(provider) || !context.conversationContext) return;
-  if (!output.trim() || snapshotStepStatus(output.trim()) !== 'done') return;
-  if (input.includes(context.conversationContext)) context.pendingContextProviders.delete(provider);
+function confirmPromptDelivery(
+  context: ExecutionContext,
+  provider: AIProvider,
+  rendered: RenderedStepPrompt,
+  input: string,
+  output: string,
+): void {
+  if (!isSuccessfulResponse(output)) return;
+  if (rendered.continuation && input.includes(rendered.continuation)) context.pendingContextProviders?.delete(provider);
+  if (input === rendered.prompt && rendered.deliveredOutputs.length) {
+    const known = context.deliveredOutputs.get(provider) ?? new Set<NodeId>();
+    rendered.deliveredOutputs.forEach((id) => known.add(id));
+    context.deliveredOutputs.set(provider, known);
+  }
 }
 
-function renderPromptArg(promptArg: PromptArg, context: ExecutionContext, provider?: AIProvider): RenderedPromptArg {
-  if (promptArg.kind === 'input') {
-    if (provider && context.pendingContextProviders && !context.pendingContextProviders.has(provider)) return context.question;
-    return questionWithConversationContext(context.question, context.conversationContext);
-  }
+function isSuccessfulResponse(text: string): boolean {
+  return Boolean(text.trim()) && snapshotStepStatus(text.trim()) === 'done';
+}
+
+function renderPromptArg(promptArg: PromptArg, context: ExecutionContext): RenderedPromptArg {
+  if (promptArg.kind === 'input') return context.question;
   if (promptArg.kind === 'output') return context.outputs.get(promptArg.node)?.text ?? '';
   if (promptArg.kind === 'aggregate') return context.aggregates.get(promptArg.name) ?? '';
   if (promptArg.kind === 'providerName') return AI_PROVIDERS[resolveProviderRef(promptArg.provider, context)].name;
@@ -634,6 +732,7 @@ function renderHistoryAppend(
   return {
     name: node.appendHistory.history,
     item: {
+      provider: selfProvider,
       name,
       round: typeof roundValue === 'number' ? roundValue : undefined,
       text,
@@ -693,6 +792,9 @@ function snapshotStepStatus(output: string): ExecutionSnapshotStep['status'] {
 
 function snapshotErrorText(error: unknown): string {
   if (error instanceof ProviderResponseError) return error.response;
-  const message = error instanceof Error ? error.message : String(error);
-  return `[Error: ${message}]`;
+  return `[Error: ${errorText(error)}]`;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

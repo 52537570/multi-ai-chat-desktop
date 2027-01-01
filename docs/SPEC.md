@@ -647,6 +647,8 @@ User sees the exact payload in a preview dialog and must confirm; then a prefill
 
 ## 11. Settings & persistence
 
+Each automated workflow message has a default budget of 12,000 UTF-16 code units, including the response-language policy. The optional `promptCharLimits` object in `<app-data>/settings.json` lets individual providers override it (for example, `"promptCharLimits": { "qwen": 10000 }`). Roundtable and Brainstorm attach new peer contributions since the recipient last spoke. When context exceeds the budget, the app prioritizes recent contributions and keeps excerpts from the start and end of long replies. A question and its required instructions that exceed the budget on their own cause a send error.
+
 `<app-data>/settings.json` stores interface language, response-language preference, layout, provider selection, the single `standbyProvider` (default `meta`), adapter channel/base URL, portable/update-channel flags, snapshot opt-in/redaction settings, and `telemetry=none`. Exactly four of the five code-defined providers are active; changing standby swaps the old standby into the active lineup, retires the new standby's webview, and preserves both profile directories. The response-language preference defaults to `auto`: explicit output-language requests win, followed by the current question and established conversation language, with the resolved interface locale as the final fallback. Provider credentials are never stored there. A configured HackMD token is plaintext on this machine, as disclosed in Settings.
 
 `<app-data>/webviews/<provider>/` contains isolated provider profiles. `<app-data>/adapters-cache/` contains last-known-good adapters. Local conversation sessions and minimum workflow checkpoints are bounded and stored locally.

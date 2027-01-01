@@ -1,5 +1,6 @@
 import type { AIProvider, ChatMode, ModeRoles } from '../../../shared/types';
 import type { Locale } from '../../i18n/resolve';
+import type { PromptCharLimits } from '../promptBudget';
 import type { ResponseLanguagePolicy } from '../responseLanguage';
 
 export type NodeId = string;
@@ -159,6 +160,7 @@ export interface ExecuteGraphParams {
   checkpoints?: boolean;
   locale?: Locale;
   responseLanguagePolicy?: ResponseLanguagePolicy;
+  promptCharLimits?: PromptCharLimits;
 }
 
 export interface StepOutput {
@@ -168,6 +170,7 @@ export interface StepOutput {
 }
 
 export interface HistoryItem {
+  provider?: AIProvider;
   name?: string;
   round?: number;
   text: string;

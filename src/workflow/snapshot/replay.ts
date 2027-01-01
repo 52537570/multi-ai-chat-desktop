@@ -12,6 +12,7 @@ import type { PreflightResult } from '../preflight';
 import { beginWorkflowRun } from '../index';
 import { checkAborted } from '../cancel';
 import { responseLanguagePolicyFromPrompt, type ResponseLanguagePolicy } from '../responseLanguage';
+import type { PromptCharLimits } from '../promptBudget';
 import { sha256Hex, type SessionCheckpoint } from '../sessionCheckpoint';
 import { isSendable } from '../sendability';
 import { getLastSnapshot } from './recorder';
@@ -77,6 +78,7 @@ interface ReplayOptions {
   onSnapshotComplete?: (snapshot: ExecutionSnapshot) => void | Promise<void>;
   locale?: Locale;
   responseLanguagePolicy?: ResponseLanguagePolicy;
+  promptCharLimits?: PromptCharLimits;
   activeProviders?: readonly AIProvider[];
 }
 
@@ -228,6 +230,7 @@ async function replayPreparedSnapshot(input: ReplayInput, options: ReplayOptions
         roles: plan.roles,
         targets,
         locale: options.locale,
+        promptCharLimits: options.promptCharLimits,
         ...(responseLanguagePolicy ? { responseLanguagePolicy } : {}),
       },
       {

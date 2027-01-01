@@ -15,6 +15,7 @@ import {
   normalizeModeRoleAssignments,
 } from './modeRoleAssignment';
 import { isSnapshotRedactionTier, type SnapshotRedactionTier } from '../workflow/snapshot/types';
+import { normalizePromptCharLimits, type PromptCharLimits } from '../workflow/promptBudget';
 import { defaultPresentation, normalizePresentation, type PresentationByProvider } from './presentation';
 import {
   normalizeLanguageSetting,
@@ -27,6 +28,7 @@ export interface AppSettings {
   settingsSchemaVersion: number;
   language: LanguageSetting;
   responseLanguage: ResponseLanguageSetting;
+  promptCharLimits?: PromptCharLimits;
   theme: 'light' | 'dark' | 'ai-sister';
   fontSize: number;
   layoutMode: 'focus';
@@ -147,6 +149,7 @@ export function normalizeSettings(value: unknown): AppSettings {
   const defaults = defaultSettings();
   if (!value || typeof value !== 'object') return defaults;
   const input = value as Partial<Record<keyof AppSettings, unknown>>;
+  const promptCharLimits = normalizePromptCharLimits(input.promptCharLimits);
   const normalizedColumnWidths = columnWidths(input.columnWidths, defaults.columnWidths);
   const storedSchemaVersion =
     typeof input.settingsSchemaVersion === 'number' &&
@@ -178,6 +181,7 @@ export function normalizeSettings(value: unknown): AppSettings {
     settingsSchemaVersion: SETTINGS_SCHEMA_VERSION,
     language: normalizeLanguageSetting(input.language),
     responseLanguage: normalizeResponseLanguageSetting(input.responseLanguage),
+    ...(promptCharLimits ? { promptCharLimits } : {}),
     theme: theme(input.theme, defaults.theme),
     fontSize: fontSize(input.fontSize),
     layoutMode: 'focus',

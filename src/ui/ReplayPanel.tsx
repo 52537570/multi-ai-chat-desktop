@@ -16,6 +16,7 @@ import {
 import type { SessionCheckpoint } from '../workflow/sessionCheckpoint';
 import type { ExecutionSnapshot } from '../workflow/snapshot/types';
 import type { ResponseLanguagePolicy } from '../workflow/responseLanguage';
+import type { PromptCharLimits } from '../workflow/promptBudget';
 
 export type ReplaySource =
   | { kind: 'last'; snapshot: ExecutionSnapshot }
@@ -43,6 +44,7 @@ interface ReplayNotice {
 export interface ReplayPanelProps {
   locale?: Locale;
   responseLanguagePolicy?: ResponseLanguagePolicy;
+  promptCharLimits?: PromptCharLimits;
   activeProviders?: readonly AIProvider[];
   processing?: boolean;
   onReplayPreparing?: () => () => void;
@@ -126,6 +128,7 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
         onSnapshotComplete: this.props.onSnapshotComplete,
         locale: this.locale(),
         responseLanguagePolicy: this.props.responseLanguagePolicy,
+        promptCharLimits: this.props.promptCharLimits,
         activeProviders: this.props.activeProviders,
       });
 
