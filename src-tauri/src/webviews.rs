@@ -34,6 +34,9 @@ const CHALLENGE_SIGNALS_JSON: &str = include_str!(concat!(
     "/../shared/challenge-signals.json"
 ));
 const PROVIDER_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+// Yuanbao rejects the WebView2 runtime's default UA on machines whose runtime advertises an
+// older Chromium build. Keep the provider page aligned with a normal desktop Edge session.
+const YUANBAO_DESKTOP_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36 Edg/147.0.0.0";
 const NEW_SESSION_READY_TIMEOUT_SECS: u64 = 30;
 const NEW_SESSION_READY_POLL_MS: u64 = 150;
 const GROK_POPUP_RECOVERY_DELAY_MS: u64 = 500;
@@ -101,6 +104,10 @@ fn provider_uses_permission_shim(provider: &str) -> bool {
 
 fn provider_uses_document_start_bridge(provider: &str) -> bool {
     provider != "grok"
+}
+
+fn provider_user_agent(provider: &str) -> Option<&'static str> {
+    (provider == "yuanbao").then_some(YUANBAO_DESKTOP_USER_AGENT)
 }
 
 fn grok_app_title_ready(provider: &str, title: &str) -> bool {
@@ -1290,6 +1297,11 @@ pub async fn provider_open(
     let load_app = app.clone();
     let load_provider = provider.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url));
+    let builder = if let Some(user_agent) = provider_user_agent(&provider) {
+        builder.user_agent(user_agent)
+    } else {
+        builder
+    };
     // Grok's Cloudflare challenge must see a stock document from its first instruction.
     // Install the automation bridge only after the real app page is confirmed below.
     let builder = if provider_uses_document_start_bridge(&provider) {
@@ -2833,7 +2845,7 @@ mod tests {
         parse_grok_bridge_drive_outcome, physical_bounds, popup_initial_title,
         prepare_grok_external_auth_return, prepare_grok_navigation, prepare_grok_popup_recovery,
         provider_document_allows_generic_eval, provider_show_should_focus,
-        provider_state_allows_control_eval, provider_uses_document_start_bridge,
+        provider_state_allows_control_eval, provider_uses_document_start_bridge, provider_user_agent,
         provider_uses_permission_shim, record_grok_bridge_challenge, reset_state_for_page_load,
         retire_grok_document, runtime, should_drive_grok_bridge,
         should_drive_grok_bridge_from_background, should_reset_bridge_on_boot_rotation,
@@ -2855,6 +2867,15 @@ mod tests {
         assert!(PROVIDER_BROWSER_ARGS.contains("--disable-renderer-backgrounding"));
         assert!(PROVIDER_BROWSER_ARGS.contains("--disable-backgrounding-occluded-windows"));
         assert!(PROVIDER_BROWSER_ARGS.contains("msSmartScreenProtection"));
+    }
+
+    #[test]
+    fn yuanbao_uses_a_modern_desktop_edge_user_agent() {
+        let user_agent = provider_user_agent("yuanbao").expect("Yuanbao UA");
+        assert!(user_agent.contains("Edg/147.0.0.0"));
+        assert!(!user_agent.contains("WebView"));
+        assert!(!user_agent.contains(" wv"));
+        assert!(provider_user_agent("chatgpt").is_none());
     }
 
     #[test]

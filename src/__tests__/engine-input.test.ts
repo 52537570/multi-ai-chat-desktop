@@ -176,6 +176,79 @@ describe('injected engine input hardening', () => {
     });
   });
 
+  it('captures the Doubao message_text_content stream only after data-streaming clears', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'doubao',
+      adapterVersion: doubaoAdapterSeed.adapterVersion,
+      responseSelectors: [...doubaoAdapterSeed.responseSelectors],
+      thinkingDetectors: [...doubaoAdapterSeed.thinkingDetectors],
+      timing: { doneDelayMs: 10, chunkDebounceMs: 0, statusIntervalMs: 10_000, backupPollMs: 10 },
+    });
+
+    send(handler, '豆包真实 DOM 测试', 'doubao');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    const block = new FakeElement(env.document, 'div');
+    block.setAttribute('data-plugin-identifier', 'block_type:10000');
+    const message = new FakeElement(env.document, 'div', '豆包流式回复');
+    message.setAttribute('data-testid', 'message_text_content');
+    message.setAttribute('data-streaming', 'true');
+    message.setAttribute('class', 'md-box-root');
+    block.appendChild(message);
+    env.document.body.appendChild(block);
+
+    await vi.advanceTimersByTimeAsync(20);
+    expect(env.emitted.some((entry) => entry.action === 'RESPONSE_DONE')).toBe(false);
+
+    message.setAttribute('data-streaming', 'false');
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(env.emitted).toContainEqual({
+      v: 1,
+      action: 'RESPONSE_DONE',
+      provider: 'doubao',
+      payload: '豆包流式回复',
+    });
+  });
+
+  it('captures the Yuanbao markdown body after hyc-content-md-done appears', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider: 'yuanbao',
+      adapterVersion: yuanbaoAdapterSeed.adapterVersion,
+      responseSelectors: [...yuanbaoAdapterSeed.responseSelectors],
+      thinkingDetectors: [...yuanbaoAdapterSeed.thinkingDetectors],
+      timing: { doneDelayMs: 10, chunkDebounceMs: 0, statusIntervalMs: 10_000, backupPollMs: 10 },
+    });
+
+    send(handler, '元宝真实 DOM 测试', 'yuanbao');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    const content = new FakeElement(env.document, 'div');
+    content.setAttribute('class', 'hyc-content-md');
+    const markdown = new FakeElement(env.document, 'div', '元宝搜索回复');
+    markdown.setAttribute('class', 'hyc-common-markdown');
+    const paragraph = new FakeElement(env.document, 'div', '元宝搜索回复');
+    paragraph.setAttribute('class', 'ybc-p');
+    markdown.appendChild(paragraph);
+    content.appendChild(markdown);
+    env.document.body.appendChild(content);
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(env.emitted.some((entry) => entry.action === 'RESPONSE_DONE')).toBe(false);
+
+    content.setAttribute('class', 'hyc-content-md hyc-content-md-done');
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(env.emitted).toContainEqual({
+      v: 1,
+      action: 'RESPONSE_DONE',
+      provider: 'yuanbao',
+      payload: '元宝搜索回复',
+    });
+  });
+
   it.each([
     ['yuanbao', yuanbaoAdapterSeed],
     ['qwen', qwenAdapterSeed],
