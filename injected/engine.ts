@@ -161,6 +161,7 @@ const EDITORS = 'textarea, .ProseMirror, [contenteditable="true"]';
 const INACTIVE_CONTROL = '[hidden], [inert], [aria-hidden="true"], dialog, [role="dialog"]';
 const CLAUDE_ATTACHMENT = '[data-testid="file-thumbnail"]';
 const CLAUDE_CHUNKED_INPUT_MIN_CHARS = 1_500;
+const COMPOSER_TEXT_BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DD|DIV|DL|DT|FIGCAPTION|FIGURE|H[1-6]|LI|OL|P|PRE|SECTION|TABLE|TR|UL)$/;
 const CLAUDE_SEND = /^(send( message)?|傳送訊息|送出|发送消息|送信|メッセージを送信|senden|nachricht senden|전송|메시지 보내기|envoyer( le message)?|enviar( mensaje| mensagem)?|invia( messaggio)?|kirim( pesan)?|संदेश भेजें)$/i;
 const CLAUDE_STOP = new Set([
   '停止', '停止回應', '停止回答', '停止回复', '停止回覆', '応答を停止', '回答を停止', '応答を停止する', '回答を停止する',
@@ -1549,8 +1550,8 @@ class InactiveSendOperationError extends Error {
     }
 
     if (draft && activeAdapter && text.length >= CLAUDE_CHUNKED_INPUT_MIN_CHARS) {
-      // Claude has kept only the last ~1,300–1,500 characters of longer pastes.
-      // Native input preserves the report without invoking paste conversion.
+      // Use native input for long Claude drafts to preserve the literal report
+      // without invoking paste conversion.
       await insertClaudeTextInChunks(editor, before, text, draft, activeAdapter, assertCanMutate);
       return;
     }
@@ -1695,30 +1696,50 @@ class InactiveSendOperationError extends Error {
       }
       return live;
     };
-    let written = 0;
-    let previousLength = project(before).length;
-    let previousExpectedLength = previousLength;
-    let previousTail = '';
-    for (const [index, chunk] of chunks.entries()) {
-      const position = 'chunk=' + (index + 1) + '/' + chunks.length;
+    const selectEditor = (append: boolean) => {
       if (findEditor() !== editor) throw claudeLookupError(draft);
       if (!editor.contains(document.activeElement)) tryFocus(editor, 'composer');
       const selection = window.getSelection();
       if (!selection) throw new InputInjectionError('[chunk-selection] composer selection unavailable');
       const range = document.createRange();
       range.selectNodeContents(editor);
-      if (written) range.collapse(false);
+      if (append) range.collapse(false);
       selection.removeAllRanges();
       selection.addRange(range);
       if (findEditor() !== editor) throw claudeLookupError(draft);
+      if (!editor.contains(document.activeElement)) {
+        throw new InputInjectionError('[chunk-focus-lost] composer lost focus during injection');
+      }
+    };
+    let written = 0;
+    let previousLength = project(before).length;
+    let previousExpectedLength = previousLength;
+    let previousTail = '';
+    for (const [index, chunk] of chunks.entries()) {
+      const position = 'chunk=' + (index + 1) + '/' + chunks.length;
+      selectEditor(index > 0);
       const visible = getInputText(editor);
       const actual = project(visible);
       const draftChanged = written
         ? actual.length < previousLength * 0.75 || !actual.endsWith(previousTail)
         : visible !== before;
-      if (!editor.contains(document.activeElement) || draftChanged) {
+      if (draftChanged) {
         throw new InputInjectionError('[chunk-draft-changed] composer changed during injection ' + position +
           ' prevLen=' + previousLength + ' actLen=' + actual.length + ' expLen=' + previousExpectedLength);
+      }
+      if (index === 0 && visible.trim()) {
+        // Delete through the browser editor so ProseMirror observes the clear.
+        // Wait for the DOM to confirm it before writing into the same composer.
+        document.execCommand('delete', false);
+        await sleep(0);
+        const cleared = await retryLookup(() => {
+          const live = findEditor();
+          return live && !getInputText(live).trim() ? live : null;
+        }, { timeoutMs: SEND_BUTTON_SELECTOR_TIMEOUT_MS });
+        if (!cleared) throw new InputInjectionError('[chunk-clear-failed] previous composer draft is still present');
+        editor = cleared;
+        selectEditor(false);
+        if (getInputText(editor).trim()) throw new InputInjectionError('[chunk-clear-failed] previous composer draft reappeared');
       }
       if (!execInsertText(chunk)) throw new InputInjectionError('[chunk-insert-failed] native insertText returned false');
       written += chunk.length;
@@ -2598,7 +2619,48 @@ class InactiveSendOperationError extends Error {
     if (nodes.length && nodes.every(node => node.nodeName === 'P' && !(node as Element).querySelector('br'))) {
       return nodes.map(node => node.textContent).join('\n');
     }
-    return (input as HTMLElement).innerText || input.textContent || '';
+    const editor = input as HTMLElement;
+    const editable = input.getAttribute('contenteditable');
+    if (editor.isContentEditable || editable === '' || editable === 'true' || editable === 'plaintext-only') {
+      return readEditableText(input);
+    }
+    return editor.innerText || input.textContent || '';
+  }
+
+  function readEditableText(input: Element): string {
+    // innerText can omit offscreen blocks in a layout-optimized composer.
+    const parts: string[] = [];
+    let separator = '';
+    const append = (value: string) => {
+      if (!value) return;
+      if (separator && parts.length && !parts.at(-1)?.endsWith('\n') && !value.startsWith('\n')) {
+        parts.push(separator);
+      }
+      parts.push(value);
+      separator = '';
+    };
+    const walk = (node: Node) => {
+      if (node.nodeType === 3) {
+        append(node.textContent ?? '');
+        return;
+      }
+      const element = node as Element;
+      const tag = element.tagName?.toUpperCase();
+      if (!tag || /^(BUTTON|SCRIPT|STYLE|TEMPLATE)$/.test(tag)) return;
+      if (tag === 'BR') {
+        if (!element.matches('br.ProseMirror-trailingBreak')) append('\n');
+        return;
+      }
+      const block = COMPOSER_TEXT_BLOCK.test(tag);
+      if (block) separator = '\n';
+      const children = Array.from(element.childNodes ?? element.children);
+      for (const child of children) walk(child);
+      if (!children.length) append(element.textContent ?? '');
+      if (block) separator = '\n';
+      if (tag === 'TD' || tag === 'TH') separator = '\t';
+    };
+    walk(input);
+    return parts.join('');
   }
 
   function assertInputLanded(input: Element, text: string, strategy: InputStrategyName): Element {
@@ -2674,11 +2736,11 @@ class InactiveSendOperationError extends Error {
         (allowCoverage && expected.length > 500 && covered && head && mid && tail));
       return { matches, exp, act, head, mid, tail };
     };
-    const visible = compare(getInputText(input));
-    if (visible.matches) return visible;
-    // The serializer preserves block and cell boundaries when innerText is unavailable.
+    const plain = compare(getInputText(input));
+    if (plain.matches) return plain;
+    // The serializer also preserves Markdown structure such as tables and links.
     const serialized = compare(serializeResponseText(input));
-    return serialized.matches ? serialized : visible;
+    return serialized.matches ? serialized : plain;
   }
 
   function claudeMarkdownLines(value: string): string[] {

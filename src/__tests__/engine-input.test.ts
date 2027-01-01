@@ -5653,7 +5653,7 @@ describe('injected engine input hardening', () => {
       let live = original;
       let submitted: string | undefined;
 
-      // Reproduce what a single large paste would do on the affected Claude page.
+      // Make an accidental switch to the single-paste route visible to the test.
       original.dispatchReturn = false;
       original.onDispatch = (event) => {
         if (event.type === 'paste') original.setVisibleText(text.slice(-tail));
@@ -5767,6 +5767,8 @@ describe('injected engine input hardening', () => {
           env.input.replaceChildren();
           visible = '';
         } else {
+          const span = env.input.querySelector('p')?.querySelector('span');
+          if (span) span.setVisibleText(span.textContent.replace(/  +/g, ' '));
           visible = visible.replace(/\s+/g, ' ');
         }
       });
@@ -5792,6 +5794,68 @@ describe('injected engine input hardening', () => {
         expect(inserted).toEqual(expectedChunks);
         expect(submitted).toBe(sections.map((section) => section.visible).join('\n\n'));
         expect(submittedLinks).toEqual(sections.map((section) => section.href));
+        expect(button.clickCount).toBe(1);
+        expect(errorDone(env)).toBeUndefined();
+      }
+    },
+  );
+
+  it.each(['clears the previous draft', 'cannot clear the previous draft'] as const)(
+    'reads the full Claude DOM with a tail-only innerText when it %s', async (scenario) => {
+      vi.useFakeTimers();
+      const env = createEnv({ inputKind: 'contenteditable' });
+      const { button } = mountClaudePasteComposer(env);
+      const rows = Array.from({ length: 18 }, (_, index) =>
+        '第 ' + (index + 1) + ' 节\n' + '核对完整论证、原始数据、反例及来源。'.repeat(50));
+      const prompt = ['</response-language-policy>\n用户问了：请核对研报。', ...rows, '请逐条反驳正方论证。'].join('\n\n');
+      const oldDraft = '上一次会话的旧草稿。'.repeat(660);
+      env.input.appendChild(new ReplyElement(env.document, 'div', oldDraft));
+      // The DOM holds all paragraphs even when layout only exposes the last screen.
+      Object.defineProperty(env.input, 'innerText', { get: () => env.input.textContent.slice(-767) });
+      const inserted: string[] = [];
+      let submitted: string[] = [];
+      env.document.execCommandResult = true;
+      const exec = vi.spyOn(env.document, 'execCommand');
+      env.document.onExecCommand = (command, value) => {
+        if (command === 'delete') {
+          expect(env.document.selection.range).toMatchObject({ target: env.input, collapsedToEnd: false });
+          if (scenario === 'clears the previous draft') setTimeout(() => env.input.replaceChildren(), 0);
+          return;
+        }
+        if (!inserted.length) expect(env.input.textContent).toBe('');
+        inserted.push(value!);
+        const paragraphs = inserted.join('').split('\n\n');
+        env.input.replaceChildren();
+        for (const paragraph of paragraphs) {
+          const block = new ReplyElement(env.document, 'div');
+          for (const line of paragraph.split('\n')) {
+            if (block.children.length) block.appendChild(new ReplyElement(env.document, 'br'));
+            block.appendChild(new ReplyElement(env.document, 'span', line));
+          }
+          env.input.appendChild(block);
+        }
+      };
+      button.onClick = () => {
+        submitted = env.input.children.map((block) => block.children.map((node) =>
+          node.tagName === 'br' ? '\n' : node.textContent).join(''));
+        env.input.replaceChildren();
+      };
+      const handler = await installEngine(env);
+      dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+      send(handler, prompt, 'claude');
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
+
+      expect(prompt.length).toBeGreaterThan(15_000);
+      expect(exec.mock.calls[0]).toEqual(['delete', false]);
+      if (scenario === 'cannot clear the previous draft') {
+        expect(exec).toHaveBeenCalledTimes(1);
+        expect(env.input.textContent).toBe(oldDraft);
+        expect(button.clickCount).toBe(0);
+        expect(errorDone(env)?.payload).toContain('[chunk-clear-failed]');
+      } else {
+        expect(inserted.join('')).toBe(prompt);
+        expect(submitted).toEqual(prompt.split('\n\n'));
         expect(button.clickCount).toBe(1);
         expect(errorDone(env)).toBeUndefined();
       }
