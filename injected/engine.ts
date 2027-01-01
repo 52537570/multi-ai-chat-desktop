@@ -40,7 +40,8 @@ interface AdapterConfig {
 interface ClaudeComposerDraft {
   input: Element;
   scope: Element | null;
-  href: string;
+  origin: string;
+  pathname: string;
   attachments: Element[];
   pastedAttachment?: Element;
   restored?: boolean;
@@ -667,29 +668,45 @@ class InactiveSendOperationError extends Error {
   function querySendInput(activeAdapter: AdapterConfig): Element | null {
     const draft = claudeComposerDraft;
     if (!draft) return queryInput(activeAdapter);
-    if (adapter !== activeAdapter || location.href !== draft.href) return null;
-    const root = draft.scope && elementIsInDocument(draft.scope) ? draft.scope : document;
-    const inputs = claudeComposers(root, activeAdapter.inputSelectors);
+    if (adapter !== activeAdapter || !sameClaudePage(draft)) return null;
+    if (!draft.scope && isClaudeComposer(draft.input) && queryInput(activeAdapter) === draft.input) return draft.input;
+    const scopedInputs = draft.scope && elementIsInDocument(draft.scope)
+      ? claudeComposers(draft.scope, activeAdapter.inputSelectors) : [];
+    const inputs = scopedInputs.length ? scopedInputs : claudeComposers(document, activeAdapter.inputSelectors);
     if (inputs.length !== 1) return null;
     const [live] = inputs;
-    if (live !== draft.input) {
-      const oldInputConnected = elementIsInDocument(draft.input);
-      const contentMatches = claudeComposerTextMatches(live, pendingPromptText);
-      if (oldInputConnected && !contentMatches) return null;
-      draft.input = live;
-      if (!draft.scope || !elementIsInDocument(draft.scope)) {
-        draft.scope = live.closest('fieldset, form, [data-testid*="composer"]');
-      }
+    if (!scopedInputs.length) {
+      // A new container can confirm a completed paste, but cannot receive a retry
+      // intended for the old one. Require the full draft and its own Send control.
+      if (!claudeComposerTextMatches(live, pendingPromptText)) return null;
+      const replacementScope = live.closest('fieldset, form, [data-testid*="composer"]');
+      if (!replacementScope || !sameClaudeAttachments(draft, undefined, replacementScope)) return null;
+      const button = querySendButton(activeAdapter, live, replacementScope);
+      if (!button || isDisabled(button)) return null;
+      draft.scope = replacementScope;
+    } else if (live !== draft.input && elementIsInDocument(draft.input) && !claudeComposerTextMatches(live, pendingPromptText)) {
+      return null;
     }
     return live;
+  }
+
+  function sameClaudePage(draft: ClaudeComposerDraft): boolean {
+    return location.origin === draft.origin && location.pathname === draft.pathname;
+  }
+
+  function claudeLookupError(draft: ClaudeComposerDraft): InputInjectionError {
+    const reason = !sameClaudePage(draft) ? 'path-changed'
+      : draft.scope && !elementIsInDocument(draft.scope) ? 'container-changed'
+      : 'loop-detached';
+    return new InputInjectionError('[' + reason + '] composer changed during injection');
   }
 
   function claudeAttachments(scope: Element | null): Element[] {
     return scope ? Array.from(scope.querySelectorAll(CLAUDE_ATTACHMENT)) : [];
   }
 
-  function sameClaudeAttachments(draft: ClaudeComposerDraft, extra?: Element): boolean {
-    const attachments = claudeAttachments(draft.scope);
+  function sameClaudeAttachments(draft: ClaudeComposerDraft, extra?: Element, scope = draft.scope): boolean {
+    const attachments = claudeAttachments(scope);
     return attachments.length === draft.attachments.length + (extra ? 1 : 0) &&
       draft.attachments.every((chip) => attachments.includes(chip)) && (!extra || attachments.includes(extra));
   }
@@ -702,14 +719,12 @@ class InactiveSendOperationError extends Error {
         return !getInputText(input).trim() && isClaudePastedAttachment(draft.pastedAttachment);
       }
     }
-    return activeAdapter.provider === 'claude' && activeAdapter.adapterVersion === 7 && activeAdapter.inputStrategy === 'prosemirror-paste'
-      ? claudeComposerTextMatches(input, pendingPromptText)
-      : composerTextMatches(input, pendingPromptText);
+    return inputTextMatches(activeAdapter, input, pendingPromptText);
   }
 
   function requiresClaudeSendButton(input: Element): boolean {
     const draft = claudeComposerDraft;
-    return Boolean(draft && (draft.pastedAttachment || draft.input !== input));
+    return Boolean(draft && (draft.pastedAttachment || draft.input !== input || !composerTextMatches(input, pendingPromptText)));
   }
 
   function acceptClaudePaste(input: Element, draft: ClaudeComposerDraft, handled: boolean): boolean {
@@ -944,7 +959,13 @@ class InactiveSendOperationError extends Error {
       if (activeAdapter.provider === 'claude' && activeAdapter.adapterVersion === 7 &&
           activeAdapter.inputStrategy === 'prosemirror-paste') {
         const scope = input.closest('fieldset, form, [data-testid*="composer"]');
-        claudeDraft = { input, scope, href: location.href, attachments: claudeAttachments(scope) };
+        claudeDraft = {
+          input,
+          scope,
+          origin: location.origin,
+          pathname: location.pathname,
+          attachments: claudeAttachments(scope),
+        };
       }
       return { input, draft: getInputText(input), claudeDraft };
     }, {
@@ -1004,8 +1025,12 @@ class InactiveSendOperationError extends Error {
       assertDraftUnchanged(input, selected.draft, text);
       await inputStrategies[activeAdapter.inputStrategy](input, text, assertCanMutate);
       assertCanMutate();
+      const landed = claudeComposerDraft
+        ? await assertClaudeDraftLanded(claudeComposerDraft, activeAdapter, assertCanMutate)
+        : assertInputLanded(input, text, activeAdapter.inputStrategy);
+      assertCanMutate();
       emitComposerFill('done', fillChars, Math.max(0, Date.now() - fillStartedAt));
-      return { activeAdapter, input: assertDraftLanded(input, text, activeAdapter), injectionStartedAt };
+      return { activeAdapter, input: landed, injectionStartedAt };
     } catch (error) {
       if (error instanceof ChallengeActiveError) {
         return undefined;
@@ -1407,9 +1432,12 @@ class InactiveSendOperationError extends Error {
       assertDraftUnchanged(liveInput, '', pendingPromptText);
       if (draft) draft.restored = true;
       await inputStrategies[activeAdapter.inputStrategy](liveInput, pendingPromptText, assertCanMutate);
-      emitComposerFill('done', fillChars, Math.max(0, Date.now() - fillStartedAt));
       assertCanMutate();
-      const restored = assertDraftLanded(liveInput, pendingPromptText, activeAdapter);
+      const restored = draft
+        ? await assertClaudeDraftLanded(draft, activeAdapter, assertCanMutate)
+        : assertInputLanded(liveInput, pendingPromptText, activeAdapter.inputStrategy);
+      assertCanMutate();
+      emitComposerFill('done', fillChars, Math.max(0, Date.now() - fillStartedAt));
       logEngine(`${provider} send path: restored prompt into remounted composer`);
       return restored;
     } catch (error) {
@@ -1431,11 +1459,8 @@ class InactiveSendOperationError extends Error {
       const live = querySendInput(adapter);
       if (live && live !== editor && claudeComposerTextMatches(live, text)) return;
     }
-    const textMatches = adapter?.provider === 'claude' && adapter.adapterVersion === 7 && adapter.inputStrategy === 'prosemirror-paste'
-      ? claudeComposerTextMatches(editor, text)
-      : composerTextMatches(editor, text);
-    if (after !== before && after.trim() && !textMatches) {
-      throw new InputInjectionError('composer changed during injection');
+    if (after !== before && after.trim() && !inputTextMatches(adapter, editor, text)) {
+      throw new InputInjectionError('[text-mismatch] composer changed during injection');
     }
   }
 
@@ -1491,17 +1516,20 @@ class InactiveSendOperationError extends Error {
       assertCanMutate();
       if (draft && activeAdapter) {
         const current = querySendInput(activeAdapter);
-        if (!current || !sameClaudeAttachments(draft)) throw new InputInjectionError('composer changed during injection');
-        if (current !== editor) {
-          const currentText = getInputText(current);
-          if (!claudeComposerTextMatches(current, text) && (elementIsInDocument(editor) || currentText.trim())) {
-            throw new InputInjectionError('composer changed during injection');
-          }
-          editor = current as HTMLElement;
-        }
+        if (!current || current !== editor) throw claudeLookupError(draft);
+        if (!sameClaudeAttachments(draft)) throw new InputInjectionError('[initial-attachments-changed] composer changed during injection');
       }
     };
-    let before = focusForInjection(editor, text, assertTarget);
+    let before: string;
+    try {
+      before = focusForInjection(editor, text, assertTarget);
+    } catch (error) {
+      if (draft && activeAdapter && error instanceof InputInjectionError) {
+        const current = querySendInput(activeAdapter);
+        if (current && matchesPendingDraft(current, activeAdapter)) return;
+      }
+      throw error;
+    }
 
     // Grok currently serves both ProseMirror and native textarea composer cohorts. The adapter's
     // frozen seed still names the ProseMirror strategy, so route a live textarea through React's
@@ -1549,31 +1577,33 @@ class InactiveSendOperationError extends Error {
     if (draft && activeAdapter) {
       const acceptPaste = () => {
         assertCanMutate();
+        if (!sameClaudePage(draft)) throw claudeLookupError(draft);
         const current = querySendInput(activeAdapter);
         return current && acceptClaudePaste(current, draft, pasteHandled) ? current : null;
       };
       let landed = acceptPaste();
-      // A handled paste can commit through React after the event. This wait is scoped to
-      // this injection, and only accepts exact text or the new pasted-text chip.
-      if (!landed && (pasteHandled || !elementIsInDocument(editor))) {
+      // React can commit a rich paste after the event. Wait for the complete content
+      // or the new pasted-text chip before attempting a guarded fallback insertion.
+      if (!landed && (pasteHandled || getInputText(editor) !== before || querySendInput(activeAdapter) !== editor)) {
         landed = await retryLookup(acceptPaste, { timeoutMs: SEND_BUTTON_SELECTOR_TIMEOUT_MS });
       }
       if (landed) return;
       const current = querySendInput(activeAdapter);
-      if (!current || pasteHandled || !sameClaudeAttachments(draft)) {
-        throw new InputInjectionError('composer changed during injection');
-      }
+      if (!current) throw claudeLookupError(draft);
+      if (!sameClaudeAttachments(draft)) throw new InputInjectionError('[attachments-changed] composer changed during injection');
+      if (pasteHandled) throw new InputInjectionError('[paste-text-mismatch] composer changed during injection');
       if (current !== editor) {
         // An unhandled paste may have detached the editor without staging a draft.
         // One insertion into its empty replacement is safe inside the original scope.
-        if (draft.restored || getInputText(current).trim()) throw new InputInjectionError('composer changed during injection');
+        if (draft.restored) throw new InputInjectionError('[restore-exhausted] composer changed during injection');
+        if (getInputText(current).trim()) throw new InputInjectionError('[replacement-draft] composer changed during injection');
         editor = current as HTMLElement;
         draft.restored = true;
         before = getInputText(current);
       }
     }
 
-    if (!composerTextMatches(editor, text)) {
+    if (!inputTextMatches(activeAdapter, editor, text)) {
       assertDraftUnchanged(editor, before, text);
       try {
         focusForInjection(editor, text, assertTarget);
@@ -1585,7 +1615,7 @@ class InactiveSendOperationError extends Error {
         selection.addRange(range);
         assertTarget();
         if (draft && !editor.contains(document.activeElement)) {
-          throw new InputInjectionError('composer lost focus during injection');
+          throw new InputInjectionError('[focus-lost] composer lost focus during injection');
         }
         const inserted = execInsertText(text);
         assertCanMutate();
@@ -1604,7 +1634,7 @@ class InactiveSendOperationError extends Error {
 
     assertCanMutate();
     if (draft && activeAdapter && querySendInput(activeAdapter) !== editor) return;
-    if (!composerTextMatches(editor, text)) {
+    if (!inputTextMatches(activeAdapter, editor, text)) {
       assertDraftUnchanged(editor, before, text);
       assertTarget();
       editor.replaceChildren();
@@ -2471,23 +2501,28 @@ class InactiveSendOperationError extends Error {
     return (input as HTMLElement).innerText || input.textContent || '';
   }
 
-  function assertInputLanded(input: Element, text: string, strategy: InputStrategyName) {
-    if (!text.trim()) return;
-    if (composerTextMatches(input, text)) return;
+  function assertInputLanded(input: Element, text: string, strategy: InputStrategyName): Element {
+    if (!text.trim() || composerTextMatches(input, text)) return input;
     if (!getInputText(input).trim()) throw new InputInjectionError(`${strategy} left editor empty after injection`);
     throw new InputInjectionError(`${strategy} produced mismatched editor text after injection`);
   }
 
-  function assertDraftLanded(input: Element, text: string, activeAdapter: AdapterConfig): Element {
-    if (!claudeComposerDraft) {
-      assertInputLanded(input, text, activeAdapter.inputStrategy);
-      return input;
+  async function assertClaudeDraftLanded(
+    draft: ClaudeComposerDraft, activeAdapter: AdapterConfig, assertCanMutate: ChallengeMutationGuard,
+  ): Promise<Element> {
+    const live = await retryLookup(() => {
+      assertCanMutate();
+      if (!sameClaudePage(draft)) throw claudeLookupError(draft);
+      const current = querySendInput(activeAdapter);
+      return current && matchesPendingDraft(current, activeAdapter) ? current : null;
+    }, { timeoutMs: SEND_BUTTON_SELECTOR_TIMEOUT_MS });
+    assertCanMutate();
+    if (live && matchesPendingDraft(live, activeAdapter)) return live;
+    if (!querySendInput(activeAdapter)) throw claudeLookupError(draft);
+    if (!sameClaudeAttachments(draft, draft.pastedAttachment)) {
+      throw new InputInjectionError('[attachments-changed] composer changed during injection');
     }
-    const live = querySendInput(activeAdapter);
-    if (!live || !matchesPendingDraft(live, activeAdapter)) {
-      throw new InputInjectionError('composer changed during injection');
-    }
-    return live;
+    throw new InputInjectionError('[final-text-mismatch] composer changed during injection');
   }
 
   function composerTextMatches(input: Element, expected: string): boolean {
@@ -2506,15 +2541,42 @@ class InactiveSendOperationError extends Error {
 
   function claudeComposerTextMatches(input: Element, expected: string): boolean {
     if (composerTextMatches(input, expected)) return true;
-    const normalize = (value: string) => value
-      .normalize('NFKC')
-      .replace(/\r\n?/g, '\n')
-      .replace(/\u00a0/g, ' ')
-      .replace(/[ \t]+/g, ' ')
-      .replace(/ *\n */g, '\n')
-      .replace(/\n+/g, '\n')
-      .trim();
-    return normalize(getInputText(input)) === normalize(expected);
+    const actual = getInputText(input);
+    const expectedContent = claudeMarkdownProjection(expected);
+    // Compare all visible content in order, including the final instruction. The
+    // projection accounts for Markdown syntax consumed when building ProseMirror nodes.
+    return Boolean(expectedContent) && (claudeMarkdownProjection(actual) === expectedContent ||
+      claudeMarkdownProjection(serializeResponseText(input)) === expectedContent);
+  }
+
+  function claudeMarkdownProjection(value: string): string {
+    const lines = value.replace(/\r\n?/g, '\n').split('\n').map((line) => line
+      .replace(/^(?:[ \t]*>[ \t]?)+/, '')
+      .replace(/^[ \t]*(?:#{1,6}|[-+*]|\d+[.)])[ \t]+/, '')
+      .replace(/(\*\*|__|~~)(\S[^\r\n]*?)\1/g, '$2')
+      .replace(/(?<![\w*_])([*_])(\S[^\r\n]*?)\1(?![\w*_])/g, '$2'));
+    const separator = /^[ \t]*\|?[ \t]*:?-{3,}:?(?:[ \t]*\|[ \t]*:?-{3,}:?)+[ \t]*\|?[ \t]*$/;
+    const tablePipe = /(?<!\\)\|/g;
+    const content: string[] = [];
+    let inTable = false;
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      if (line.includes('|') && separator.test(lines[index + 1] ?? '')) {
+        inTable = true;
+        index += 1;
+      } else if (!line.includes('|')) {
+        inTable = false;
+      }
+      content.push(inTable ? line.replace(tablePipe, ' ') : line);
+    }
+    return content.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function inputTextMatches(activeAdapter: AdapterConfig | undefined, input: Element, expected: string): boolean {
+    return activeAdapter?.provider === 'claude' && activeAdapter.adapterVersion === 7 &&
+      activeAdapter.inputStrategy === 'prosemirror-paste'
+      ? claudeComposerTextMatches(input, expected)
+      : composerTextMatches(input, expected);
   }
 
   function compactVisibleText(value: string): string {
@@ -2681,7 +2743,7 @@ class InactiveSendOperationError extends Error {
     return Boolean(currentInput && composerTextMatches(currentInput, pendingPromptText));
   }
 
-  function querySendButton(activeAdapter: AdapterConfig, input: Element): Element | null {
+  function querySendButton(activeAdapter: AdapterConfig, input: Element, scope = claudeComposerDraft?.scope): Element | null {
     const { provider, adapterVersion, sendButtonSelectors } = activeAdapter;
     const claude = provider === 'claude' && [6, 7].includes(adapterVersion);
     const selectors = claude
@@ -2695,7 +2757,6 @@ class InactiveSendOperationError extends Error {
           !CHATGPT_FOLLOW_UP_LABELS.has(label) && inComposer(button, input);
       }
       if (claude) {
-        const scope = claudeComposerDraft?.scope;
         if ((scope && !scope.contains(button)) || opensMenu(button) || CLAUDE_STOP.has(label)) return false;
         return button.getAttribute('data-testid') === 'send-button' || CLAUDE_SEND.test(label) ||
           (!label && button.closest('fieldset')?.contains(input) === true && button.getAttribute('type') === 'submit');

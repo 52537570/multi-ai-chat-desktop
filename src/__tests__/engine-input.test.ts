@@ -5355,6 +5355,99 @@ describe('injected engine input hardening', () => {
     expect(errorDone(env)).toBeUndefined();
   });
 
+  it.each(['same editor', 'new editor', 'new container'] as const)(
+    'finishes a 10,000+ character Claude Markdown paste rendered as rich text in the %s', async (mount) => {
+      vi.useFakeTimers();
+      const env = createEnv({ inputKind: 'contenteditable' });
+      const original = env.input;
+      const { fieldset, editorHost, button } = mountClaudePasteComposer(env);
+      const { markdown, rendered } = claudeMarkdownHandoff();
+      const replacement = mount === 'same editor' ? original : new FakeElement(env.document, 'div');
+      configureClaudeEditor(replacement);
+      const nextButton = mount === 'new container' ? new FakeElement(env.document, 'button') : button;
+      nextButton.setAttribute('aria-label', 'Send message');
+      nextButton.setAttribute('data-testid', 'send-button');
+      if (mount === 'new container') nextButton.disabled = true;
+      let pasted = '';
+      let submitted = '';
+      original.dispatchReturn = mount === 'same editor';
+      original.onDispatch = (event) => {
+        if (event.type !== 'paste') return;
+        pasted = (event as unknown as FakeClipboardEvent).clipboardData!.getData('text/plain');
+        original.setVisibleText(rendered.slice(0, 3500));
+        setTimeout(() => {
+          if (mount === 'new container') {
+            fieldset.isConnected = original.isConnected = button.isConnected = false;
+            location.href = 'https://claude.ai/new?view=expanded';
+            const nextFieldset = new FakeElement(env.document, 'fieldset');
+            nextFieldset.appendChild(replacement);
+            nextFieldset.appendChild(nextButton);
+            env.document.body.appendChild(nextFieldset);
+            setTimeout(() => { nextButton.disabled = false; }, 250);
+          } else if (mount === 'new editor') {
+            original.isConnected = false;
+            editorHost.replaceChildren();
+            editorHost.appendChild(replacement);
+          }
+          replacement.setVisibleText(rendered);
+        }, 350);
+      };
+      nextButton.onClick = () => {
+        submitted = replacement.textContent;
+        replacement.setVisibleText('');
+      };
+      const handler = await installEngine(env);
+      Object.assign(location, { href: 'https://claude.ai/new', origin: 'https://claude.ai', pathname: '/new' });
+      dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+      send(handler, markdown, 'claude');
+      await vi.advanceTimersByTimeAsync(349);
+      expect(env.titleEmits.map(({ payload }) => fillPhase(payload)).filter(Boolean)).toEqual(['start']);
+      expect(nextButton.clickCount).toBe(0);
+      if (mount === 'new container') {
+        await vi.advanceTimersByTimeAsync(250);
+        expect(env.titleEmits.map(({ payload }) => fillPhase(payload)).filter(Boolean)).toEqual(['start']);
+      }
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
+
+      expect(markdown.length).toBeGreaterThan(10_000);
+      expect(pasted).toBe(markdown);
+      expect(submitted).toBe(rendered);
+      expect(env.titleEmits.map(({ payload }) => fillPhase(payload)).filter(Boolean)).toEqual(['start', 'done']);
+      expect(nextButton.clickCount).toBe(1);
+      if (mount === 'new container') expect(button.clickCount).toBe(0);
+      expect(original.events).toEqual(['paste']);
+      if (replacement !== original) expect(replacement.events).toEqual([]);
+      expect(errorDone(env)).toBeUndefined();
+    },
+  );
+
+  it.each(['missing final instruction', 'changed middle row'] as const)(
+    'rejects a rich Claude draft with a %s even when Send is enabled', async (change) => {
+      vi.useFakeTimers();
+      const env = createEnv({ inputKind: 'contenteditable' });
+      const { button } = mountClaudePasteComposer(env);
+      const { markdown, rendered } = claudeMarkdownHandoff();
+      const different = change === 'missing final instruction'
+        ? rendered.slice(0, rendered.lastIndexOf('\n'))
+        : rendered.replace('论点 123\t', '论点 999\t');
+      env.input.dispatchReturn = false;
+      env.input.onDispatch = (event) => {
+        if (event.type === 'paste') env.input.setVisibleText(different);
+      };
+      const handler = await installEngine(env);
+      dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+      send(handler, markdown, 'claude');
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + INPUT_SELECTOR_TIMEOUT_MS);
+
+      expect(env.titleEmits.map(({ payload }) => fillPhase(payload)).filter(Boolean)).toEqual(['start']);
+      expect(button.clickCount).toBe(0);
+      expect(env.input.textContent).toBe(different);
+      expect(errorDone(env)?.payload).toContain('[paste-text-mismatch]');
+    },
+  );
+
   it.each(['async', 'async with remount', 'sync without cancellation'] as const)('clicks Claude Send once after an attachment conversion (%s)', async (conversion) => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });
@@ -5463,7 +5556,7 @@ describe('injected engine input hardening', () => {
           other.appendChild(chip);
         } else if (change === 'changed conversation') {
           original.setVisibleText(LONG_CLAUDE_HANDOFF);
-          location.href = 'https://claude.ai/chat/other';
+          location.pathname = '/chat/other';
         } else if (change === 'restored draft') {
           original.setVisibleText('user draft');
           fieldset.appendChild(chip);
@@ -5480,6 +5573,7 @@ describe('injected engine input hardening', () => {
       expect(otherInput.events).toEqual([]);
       if (change === 'restored draft') expect(original.textContent).toBe('user draft');
       expect(errorDone(env)?.payload).toContain('composer changed');
+      if (change === 'changed conversation') expect(errorDone(env)?.payload).toContain('[path-changed]');
     },
   );
 
@@ -6169,6 +6263,29 @@ function configureClaudeEditor(editor: FakeElement): void {
   editor.setAttribute('data-testid', 'chat-input');
   editor.setAttribute('class', 'ProseMirror');
   editor.setAttribute('contenteditable', 'true');
+}
+
+function claudeMarkdownHandoff() {
+  const title = '正方给出的完整论证';
+  const paragraph = '请保留每条证据及对应的数据和上下文。';
+  const quote = '这是正方引用的历史资料。';
+  const conclusion = '请从反方角度逐条反驳上述论点，指出前提、证据和推导中的漏洞。';
+  const rows = Array.from({ length: 185 }, (_, index) => [
+    '论点 ' + (index + 1),
+    '这是一条包含完整编号、数据来源和具体背景的长证据，用于确认输入框渲染表格后每一行的内容及顺序均得到保留。',
+  ]);
+  const markdown = [
+    '## ' + title, '', '**' + paragraph + '**', '', '> ' + quote, '',
+    '1. 先检查假设', '- __然后核对证据__', '',
+    '| 论点 | 证据 |', '| :--- | ---: |',
+    ...rows.map(([point, evidence]) => '| **' + point + '** | ' + evidence + ' |'),
+    '', conclusion,
+  ].join('\n');
+  const rendered = [
+    title, paragraph, quote, '先检查假设', '然后核对证据', '论点\t证据',
+    ...rows.map((row) => row.join('\t')), conclusion,
+  ].join('\n');
+  return { markdown, rendered };
 }
 
 function mountClaudePasteComposer(env: FakeDomEnv) {
