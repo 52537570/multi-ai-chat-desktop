@@ -11,7 +11,6 @@ interface BridgeRunEvent {
   prompt: string;
   providers?: string[];
   newSession?: boolean;
-  timeoutSec?: number;
 }
 
 interface BridgeNewSessionEvent {
@@ -49,32 +48,52 @@ async function complete(requestId: string, result: BridgeWorkflowResult): Promis
   await invoke('bridge_complete', { requestId, result });
 }
 
+async function handleRequest(
+  requestId: string | undefined,
+  run: () => Promise<BridgeWorkflowResult>,
+): Promise<void> {
+  try {
+    if (typeof requestId !== 'string' || !requestId) throw new Error('missing bridge request ID');
+    await complete(requestId, await run());
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (typeof requestId === 'string' && requestId) {
+      try {
+        await complete(requestId, failure(message));
+        return;
+      } catch (completionError) {
+        console.error('Local Bridge completion failed', requestId, completionError);
+        return;
+      }
+    }
+    console.error('Local Bridge event rejected', message);
+  }
+}
+
 export async function registerLocalBridgeListener(handlers: LocalBridgeListenerHandlers): Promise<UnlistenFn> {
-  const unlistenRun = await listen<BridgeRunEvent>('bridge:run', async (event) => {
-    const request = event.payload;
-    const result = !request || typeof request.requestId !== 'string' || !validMode(request.mode) || typeof request.prompt !== 'string'
-      ? failure('invalid bridge:run payload')
-      : await handlers.run({
+  const unlistenRun = await listen<BridgeRunEvent>('bridge:run', ({ payload: request }) =>
+    handleRequest(request?.requestId, async () => {
+      if (!request || !validMode(request.mode) || typeof request.prompt !== 'string') {
+        throw new Error('invalid bridge:run payload');
+      }
+      return handlers.run({
         mode: request.mode,
         prompt: request.prompt,
         providers: providersOf(request.providers),
         newSession: request.newSession === true,
-      }).catch((error: unknown) => failure(error instanceof Error ? error.message : String(error)));
-    if (request && typeof request.requestId === 'string') {
-      await complete(request.requestId, result).catch(() => undefined);
-    }
-  });
-  const unlistenNewSession = await listen<BridgeNewSessionEvent>('bridge:new-session', async (event) => {
-    const request = event.payload;
-    const result = !request || typeof request.requestId !== 'string'
-      ? failure('invalid bridge:new-session payload')
-      : await handlers.newSession(providersOf(request.providers)).catch((error: unknown) => failure(error instanceof Error ? error.message : String(error)));
-    if (request && typeof request.requestId === 'string') {
-      await complete(request.requestId, result).catch(() => undefined);
-    }
-  });
-  return () => {
+      });
+    }),
+  );
+  try {
+    const unlistenNewSession = await listen<BridgeNewSessionEvent>('bridge:new-session', ({ payload: request }) =>
+      handleRequest(request?.requestId, () => handlers.newSession(providersOf(request?.providers))),
+    );
+    return () => {
+      unlistenRun();
+      unlistenNewSession();
+    };
+  } catch (error) {
     unlistenRun();
-    unlistenNewSession();
-  };
+    throw error;
+  }
 }

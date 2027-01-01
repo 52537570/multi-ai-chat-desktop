@@ -145,12 +145,14 @@ pub fn start(app: AppHandle, state: LocalBridgeState) {
     });
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "camelCase")]
 pub async fn bridge_complete(
+    webview: tauri::Webview,
     state: State<'_, LocalBridgeState>,
     request_id: String,
     result: BridgeCompletion,
 ) -> Result<(), String> {
+    crate::webviews::ensure_control_webview(&webview)?;
     let sender = state
         .pending
         .lock()

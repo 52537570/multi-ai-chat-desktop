@@ -1,4 +1,6 @@
 import { Children, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type Event } from '@tauri-apps/api/event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App, { ChatArea } from '../App';
 import { InputBar } from '../ui/InputBar';
@@ -38,8 +40,14 @@ vi.mock('../i18n/context', () => ({
 vi.mock('../bridge/pull', async (importOriginal) => ({
   ...await importOriginal<typeof import('../bridge/pull')>(), startBridgePull: async () => vi.fn(),
 }));
+vi.mock('@tauri-apps/api/core', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn(),
+}));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 
 beforeEach(() => {
+  vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
+  vi.mocked(listen).mockReset().mockResolvedValue(vi.fn());
   vi.useFakeTimers();
   vi.stubGlobal('window', {
     innerWidth: 1280, setTimeout, clearTimeout, setInterval, clearInterval,
@@ -331,6 +339,85 @@ async function mountReadyApp() {
   await vi.advanceTimersByTimeAsync(0);
   return app;
 }
+
+function emitBridgeRun(payload: { requestId: string; providers: readonly string[]; newSession: boolean }) {
+  const event = 'bridge:run';
+  const [, listener] = vi.mocked(listen).mock.calls.find(([name]) => name === event)!;
+  const message: Event<unknown> = { event, id: 1, payload: { mode: 'free', prompt: '只回复OK', ...payload } };
+  return listener(message);
+}
+
+it('returns a Free run via bridge_complete after the current reply, before a React effects pass', async () => {
+  const app = await mountReadyApp();
+  app.render();
+  vi.mocked(host.provider.send).mockResolvedValueOnce(undefined);
+  const requestId = 'bridge-free';
+  const run = emitBridgeRun({ requestId, providers: ['claude'], newSession: false });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.provider.send).toHaveBeenLastCalledWith('claude', expect.stringContaining('只回复OK'));
+  expect(invoke).not.toHaveBeenCalledWith('bridge_complete', expect.anything());
+  publishBridgeMessage({ v: 1, action: 'RESPONSE_DONE', provider: 'claude', payload: 'OK', transport: 'pull' });
+  await run;
+  expect(invoke).toHaveBeenCalledWith('bridge_complete', {
+    requestId, result: { mode: 'free', providersOk: ['claude'], summary: 'OK', transcript: 'User: 只回复OK\n\nClaude: OK' },
+  });
+  expect(app.render().messages.at(-1)?.content).toBe('OK');
+  app.unmount();
+});
+
+it('opens a fresh conversation, resets four pages once, and waits for all replies before completing', async () => {
+  vi.spyOn(history, 'loadConversationSessions').mockReturnValue([createConversationSession({
+    id: 'previous-chat', messages: [{ id: 'prior-question', role: 'user', content: 'prior conversation' }],
+  })]);
+  vi.mocked(host.connections.get).mockResolvedValue(DEFAULT_FREE_TARGET_PROVIDERS.map((provider) => ({
+    provider, webview: 'loaded', login: 'logged_in', dom: 'ready', thinking: false, lastStatusAt: 1,
+  })));
+  vi.spyOn(host.app, 'version').mockResolvedValue('test');
+  const send = vi.spyOn(host.provider, 'send').mockResolvedValue(undefined);
+  const reset = vi.spyOn(host.provider, 'newSession').mockResolvedValue(undefined);
+  let finishReset!: () => void;
+  reset.mockReturnValueOnce(new Promise<void>((resolve) => { finishReset = resolve; }));
+  const app = mountApp();
+  await vi.advanceTimersByTimeAsync(0);
+  const previousId = app.render().sidebar.activeSessionId;
+  const requestId = 'bridge-fresh';
+  const run = emitBridgeRun({ requestId, providers: DEFAULT_FREE_TARGET_PROVIDERS, newSession: true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reset.mock.calls.map(([provider]) => provider)).toEqual(DEFAULT_FREE_TARGET_PROVIDERS);
+  expect(send).not.toHaveBeenCalled();
+  expect(app.render().sidebar.activeSessionId).not.toBe(previousId);
+  finishReset();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send.mock.calls.map(([provider]) => provider)).toEqual(DEFAULT_FREE_TARGET_PROVIDERS);
+  expect(send.mock.calls.every(([, text]) => !text.includes('prior conversation'))).toBe(true);
+  for (const provider of ['chatgpt', 'claude', 'gemini'] as const) {
+    publishBridgeMessage({ v: 1, action: 'RESPONSE_DONE', provider, payload: provider, transport: 'pull' });
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(invoke).not.toHaveBeenCalledWith('bridge_complete', expect.anything());
+  publishBridgeMessage({ v: 1, action: 'RESPONSE_DONE', provider: 'grok', payload: 'grok', transport: 'pull' });
+  await run;
+  expect(invoke).toHaveBeenCalledWith('bridge_complete', {
+    requestId, result: { mode: 'free', providersOk: [...DEFAULT_FREE_TARGET_PROVIDERS], summary: 'grok', transcript: expect.stringContaining('Claude: claude') },
+  });
+  expect(reset).toHaveBeenCalledTimes(4);
+  app.unmount();
+});
+
+it('returns a provider reset error to the bridge without dispatching the prompt', async () => {
+  const app = await mountReadyApp();
+  app.render();
+  const send = vi.mocked(host.provider.send).mockClear();
+  vi.spyOn(host.provider, 'newSession').mockRejectedValue(new Error('navigation failed'));
+  const requestId = 'bridge-reset-error';
+  await emitBridgeRun({ requestId, providers: ['claude'], newSession: true });
+  expect(send).not.toHaveBeenCalled();
+  expect(invoke).toHaveBeenCalledWith('bridge_complete', {
+    requestId, result: { mode: 'free', providersOk: [], error: 'claude: navigation failed' },
+  });
+  expect(app.render().input.isProcessing).toBe(false);
+  app.unmount();
+});
 
 it.each(['stop', 'blocked', 'error'] as const)('offers Stop throughout replay preflight and releases it on %s', async (outcome) => {
   const app = await mountReadyApp();

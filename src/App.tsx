@@ -154,7 +154,7 @@ interface Bubble {
 interface SendOptions {
   mode?: ChatMode;
   providers?: AIProvider[];
-  waitForCompletion?: boolean;
+  newSession?: boolean;
 }
 
 const PROVIDERS = Object.keys(AI_PROVIDERS) as AIProvider[];
@@ -310,7 +310,6 @@ export default function App() {
   const [activeSessionId, setActiveSessionId] = useState(initialConversation.active.id);
   const [sessionSidebarCollapsed, setSessionSidebarCollapsed] = useState(loadSessionSidebarCollapsed);
   const [messages, setMessages] = useState<Bubble[]>(() => bubblesFromSession(initialConversation.active));
-  const messagesRef = useRef<Bubble[]>(messages);
   const bridgeHandlersRef = useRef<LocalBridgeListenerHandlers>();
   const [workflowStatus, setWorkflowStatus] = useState('');
   const [mode, setMode] = useState<ChatMode>(initialConversation.active.mode);
@@ -491,10 +490,6 @@ export default function App() {
   useEffect(() => {
     statesRef.current = states;
   }, [states]);
-
-  useEffect(() => {
-    messagesRef.current = messages;
-  }, [messages]);
 
   useEffect(() => {
     userHiddenRef.current = userHidden;
@@ -1553,8 +1548,8 @@ export default function App() {
 
   const executeSend = async (
     trimmed: string, snapshotId: string, workflowTargets: AIProvider[] | undefined, skippedTargets: AIProvider[], isCurrent: () => boolean,
-    runMode: ChatMode = mode, runPresetId: WorkflowPresetId = presetId,
-  ) => {
+    sessionId: string, runMode: ChatMode, runPresetId: WorkflowPresetId,
+  ): Promise<{ snapshot?: ExecutionSnapshot; error?: string }> => {
     const brainstorm = runPresetId === 'brainstorm';
     const previousWorkflowExecution = workflowExecutionTailRef.current;
     let releaseWorkflowExecution = () => {};
@@ -1563,18 +1558,20 @@ export default function App() {
     });
     await previousWorkflowExecution;
     try {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return { error: 'workflow was interrupted' };
       if (runMode === 'free') {
         const brainstormRoles = brainstorm ? defaultRolesForPreset(runMode, runPresetId, settingsRef.current.modeRoles) : undefined;
         autoFocusRunCandidate(brainstormRoles ? Object.values(brainstormRoles)[0] : workflowTargets?.[0]);
       }
       const replayContext =
-        replayContextSessionRef.current?.sessionId === activeSessionId ? replayContextSessionRef.current : undefined;
+        replayContextSessionRef.current?.sessionId === sessionId ? replayContextSessionRef.current : undefined;
       setProcessTrace(createProcessTrace(runMode, workflowTargets ?? [], localeRef.current, runPresetId, skippedTargets));
       const workflowStartedAt = Date.now();
       const snapshotSettings = settingsRef.current;
       const workflowRoles = defaultRolesForPreset(runMode, runPresetId, snapshotSettings.modeRoles);
       recordEventLog(eventFromWorkflowStart(runMode, trimmed.length, workflowTargets?.length));
+      let snapshot: ExecutionSnapshot | undefined;
+      let error: string | undefined;
       const result = await runWorkflow({
         isCurrent,
         text: trimmed,
@@ -1587,15 +1584,18 @@ export default function App() {
         activeProviders: activeProvidersForStandby(snapshotSettings.standbyProvider),
         locale: localeRef.current,
         snapshotId,
-        onSnapshotRecorded: (recordedId) => {
-          snapshotOriginRef.current = { snapshotId: recordedId, sessionId: activeSessionId, messageId: `user-${snapshotId}` };
+        onSnapshotComplete: (recorded) => {
+          snapshot = recorded;
+          snapshotOriginRef.current = { snapshotId: recorded.snapshotId, sessionId, messageId: `user-${snapshotId}` };
         },
+        onError: (message) => { error = message; },
         snapshotPersistence: snapshotSettings.snapshotPersistence,
         onSnapshotSaveFailed,
         snapshotRedactionTier: snapshotSettings.snapshotRedactionTier,
         responseLanguagePolicy: createResponseLanguagePolicy(snapshotSettings.responseLanguage, localeRef.current),
       });
-      if (!isCurrent()) return;
+      if (!isCurrent()) return { error: 'workflow was interrupted' };
+      if (!result.ok) error = 'workflow preflight failed';
       const blockedPreflight = preflightFromResult(runMode, result, runPresetId);
       if (blockedPreflight) {
         recordEventLog(
@@ -1610,12 +1610,15 @@ export default function App() {
       setCheckpointDraft('');
       finalizeInterruptedResponses();
       setIsProcessing(processingAfterSettle());
+      return { snapshot, error };
     } finally {
       releaseWorkflowExecution();
     }
   };
 
-  const prepareProviderSessions = async (participants: AIProvider[], isCurrent: () => boolean): Promise<boolean> => {
+  const prepareProviderSessions = async (
+    participants: AIProvider[], isCurrent: () => boolean, waitUntilSendable = true,
+  ): Promise<{ providersOk: AIProvider[]; error?: string }> => {
     const providersToFreshen = pendingProviderSessionResets(
       pendingProviderResetRef.current,
       participants,
@@ -1628,49 +1631,54 @@ export default function App() {
           resetBootState: resetProviderBootState,
           newSession: (provider) => host.provider.newSession(provider),
         });
-        if (!isCurrent()) return false;
+        if (!isCurrent()) return { providersOk: [], error: 'session preparation was interrupted' };
         for (const provider of providersToFreshen) pendingProviderResetRef.current.delete(provider);
         // 重置後頁面重新導航，login 狀態要等下一輪 STATUS_REPORT 才回穩；
         // 不等的話 fan-out 目標會被暫時性的 logged_out/blocked 誤過濾掉。
-        await waitForProvidersSendable(
-          providersToFreshen,
-          () => statesRef.current,
-          undefined,
-          undefined,
-          () => !isCurrent(),
-        );
-        if (!isCurrent()) return false;
+        if (waitUntilSendable) {
+          await waitForProvidersSendable(
+            providersToFreshen,
+            () => statesRef.current,
+            undefined,
+            undefined,
+            () => !isCurrent(),
+          );
+        }
+        if (!isCurrent()) return { providersOk: [], error: 'session preparation was interrupted' };
         setWorkflowStatus('');
       } catch (reason) {
-        if (!isCurrent()) return false;
+        if (!isCurrent()) return { providersOk: [], error: 'session preparation was interrupted' };
         const resetError = reason instanceof ProviderSessionResetError ? reason : undefined;
         for (const provider of resetError?.completedProviders ?? []) pendingProviderResetRef.current.delete(provider);
         const failures = resetError?.failures ?? providersToFreshen.map((provider) => ({ provider, reason }));
-        for (const failure of failures) {
+        const details = failures.map((failure) => {
+          const message = failure.reason instanceof Error ? failure.reason.message : String(failure.reason);
           recordEventLog({
             kind: 'workflow-error',
             provider: failure.provider,
             summary: `${AI_PROVIDERS[failure.provider].name} session restore reset failed`,
-            detail: { failure: failure.reason instanceof Error ? failure.reason.message : String(failure.reason) },
+            detail: { failure: message },
           });
-        }
+          return `${failure.provider}: ${message}`;
+        });
         setWorkflowStatus(translate('input.sessionResetFailed'));
         setIsProcessing(false);
-        return false;
+        return { providersOk: resetError?.completedProviders ?? [], error: details.join('; ') };
       }
     }
 
-    return true;
+    return { providersOk: providersToFreshen };
   };
 
-  const send = async (trimmed: string, options: SendOptions = {}): Promise<boolean> => {
-    if (!trimmed || currentSessionRef.current !== activeSessionId) return false;
+  const beginSend = async (trimmed: string, options: SendOptions = {}) => {
+    if (!trimmed || currentSessionRef.current !== activeSessionId) return { error: 'workflow was not accepted' };
+    const sessionId = options.newSession ? resetLocalConversation() : activeSessionId;
     const runMode = options.mode ?? mode;
     const runPresetId: WorkflowPresetId = options.mode ? runMode : presetId;
-    const runTargets = options.providers?.length ? options.providers : targets;
+    const runTargets = options.providers?.length ? options.providers : options.newSession ? [...activeProviders] : targets;
     // Claim the controls before any reset, preflight or previous run can settle.
     const generation = ++workflowExecutionGenerationRef.current;
-    const isCurrent = () => generation === workflowExecutionGenerationRef.current && currentSessionRef.current === activeSessionId;
+    const isCurrent = () => generation === workflowExecutionGenerationRef.current && currentSessionRef.current === sessionId;
     setIsProcessing(processingAfterSend());
     const brainstorm = runPresetId === 'brainstorm';
     const serialMode = isSerialMode(runMode) ? runMode as Exclude<ChatMode, 'free'> : undefined;
@@ -1682,9 +1690,10 @@ export default function App() {
         : undefined;
     const participants = workflowRoles
       ? [...new Set(Object.values(workflowRoles))]
-      : freeModeTargets(runTargets, statesRef.current);
+      : options.newSession ? runTargets : freeModeTargets(runTargets, statesRef.current);
 
-    if (!(await prepareProviderSessions(participants, isCurrent)) || !isCurrent()) return false;
+    const reset = await prepareProviderSessions(participants, isCurrent);
+    if (reset.error || !isCurrent()) return { error: reset.error ?? 'workflow was interrupted' };
 
     const serialGraph = brainstorm ? workflowGraphs.brainstorm : serialMode ? workflowGraphs[serialMode] : undefined;
     if (serialGraph) {
@@ -1694,18 +1703,18 @@ export default function App() {
           workflowRoles,
           activeProvidersForStandby(settingsRef.current.standbyProvider),
         );
-        if (!isCurrent()) return false;
+        if (!isCurrent()) return { error: 'workflow was interrupted' };
         if (!result.ok) {
           recordEventLog(eventFromWorkflowPreflightBlocked(runMode, result.unavailable.length + result.aliased.length));
           setPreflight({ mode: brainstorm ? 'brainstorm' : serialMode!, result });
           setIsProcessing(false);
-          return false;
+          return { error: 'workflow preflight failed' };
         }
-      } catch {
-        if (!isCurrent()) return false;
+      } catch (error) {
+        if (!isCurrent()) return { error: 'workflow was interrupted' };
         setWorkflowStatus(translate('input.sendFailed'));
         setIsProcessing(false);
-        return false;
+        return { error: error instanceof Error ? error.message : String(error) };
       }
     }
 
@@ -1718,7 +1727,7 @@ export default function App() {
       if (skippedTargets.length) setProcessTrace(createProcessTrace(runMode, [], localeRef.current, runPresetId, skippedTargets));
       setWorkflowStatus(translate('input.sendFailed'));
       setIsProcessing(false);
-      return false;
+      return { error: 'no selected provider is ready' };
     }
 
     // Save the finished turn on its own first: a follow-up that exceeds the quota must not cost it its place.
@@ -1726,11 +1735,11 @@ export default function App() {
     // The composer clears on acceptance, even if Stop cancels this send in the queue.
     const snapshotId = createLinkedSnapshotId();
     appendWorkflowQuestion({ snapshotId, userQuestion: { text: trimmed } });
-    const execution = executeSend(trimmed, snapshotId, workflowTargets, skippedTargets, isCurrent, runMode, runPresetId);
-    if (options.waitForCompletion) await execution;
-    else void execution;
-    return true;
+    const execution = executeSend(trimmed, snapshotId, workflowTargets, skippedTargets, isCurrent, sessionId, runMode, runPresetId);
+    return { execution };
   };
+
+  const send = async (trimmed: string): Promise<boolean> => Boolean((await beginSend(trimmed)).execution);
 
   const dismissStartupSessionCheckpoint = useCallback(() => {
     setSessionCheckpointNotice(undefined);
@@ -1768,8 +1777,7 @@ export default function App() {
     setProcessTrace((current) => (current ? settleProcessTrace(current) : current));
   };
 
-  const startNewConversation = useCallback((force = false) => {
-    if (isProcessing && !force) return;
+  const beginLocalConversation = useCallback(() => {
     const now = Date.now();
     const transition = beginNewConversationSession({
       sessions,
@@ -1796,37 +1804,51 @@ export default function App() {
     pendingProviderResetRef.current = new Set(
       activeProviders.filter((provider) => statesRef.current[provider].webview === 'loaded'),
     );
-  }, [activeProviders, activeSessionId, isProcessing, messages, mode, presetId, sessions]);
+    return transition.active.id;
+  }, [activeProviders, activeSessionId, messages, mode, presetId, sessions]);
+
+  const startNewConversation = () => {
+    if (!isProcessing) beginLocalConversation();
+  };
+
+  const resetLocalConversation = () => {
+    cancelWorkflow();
+    return beginLocalConversation();
+  };
 
   bridgeHandlersRef.current = {
     run: async ({ mode: bridgeMode, prompt, providers, newSession }): Promise<BridgeWorkflowResult> => {
-      if (newSession) {
-        const reset = await bridgeHandlersRef.current?.newSession(providers);
-        if (reset?.error) return reset;
+      const started = await beginSend(prompt, { mode: bridgeMode, providers, newSession });
+      if (!started.execution) return { mode: bridgeMode, providersOk: [], error: started.error };
+
+      const { snapshot, error } = await started.execution;
+      const replies = (snapshot?.steps ?? []).flatMap(({ provider, outputRef, status }) =>
+        provider && status === 'done' && outputRef.text?.trim() ? [{ provider, text: outputRef.text }] : [],
+      );
+      const providersOk = [...new Set(replies.map(({ provider }) => provider))];
+      const summary = replies.at(-1)?.text;
+      if (error || !summary) {
+        const failedStep = snapshot?.steps.find(({ status }) => status === 'error');
+        return { mode: bridgeMode, providersOk, summary, error: error ?? failedStep?.outputRef.text ?? 'no provider completed a reply' };
       }
-      const accepted = await send(prompt, { mode: bridgeMode, providers, waitForCompletion: true });
-      if (!accepted) return { mode: bridgeMode, providersOk: [], error: 'workflow was not accepted' };
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-      const transcript = messagesRef.current
-        .map((message) => `${message.role === 'user' ? 'User' : message.authorLabel ?? message.provider ?? 'AI'}: ${message.content}`)
-        .join('\n\n');
-      const summary = [...messagesRef.current].reverse().find((message) => message.role === 'ai')?.content;
-      const providersOk = (providers.length ? providers : Object.keys(statesRef.current))
-        .filter((provider): provider is AIProvider => provider in statesRef.current && isSendable(statesRef.current[provider as AIProvider]));
-      return { mode: bridgeMode, transcript, summary, providersOk, error: undefined };
+
+      const transcript = [
+        `User: ${prompt}`,
+        ...replies.map(({ provider, text }) => `${AI_PROVIDERS[provider].name}: ${text}`),
+      ].join('\n\n');
+      return { mode: bridgeMode, transcript, summary, providersOk };
     },
     newSession: async (providers): Promise<BridgeWorkflowResult> => {
-      cancelWorkflow();
-      const selected = providers?.length ? providers : [...DEFAULT_FREE_TARGET_PROVIDERS];
-      const results = await Promise.allSettled(
-        selected
-          .filter((provider) => statesRef.current[provider].webview === 'loaded')
-          .map((provider) => host.provider.newSession(provider)),
-      );
-      const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
-      if (failures.length) return { providersOk: [], error: 'one or more provider sessions could not be reset' };
-      startNewConversation(true);
-      return { providersOk: selected };
+      if (currentSessionRef.current !== activeSessionId) return { providersOk: [], error: 'session is changing' };
+      const sessionId = resetLocalConversation();
+      const generation = workflowExecutionGenerationRef.current;
+      const isCurrent = () => generation === workflowExecutionGenerationRef.current && currentSessionRef.current === sessionId;
+      setIsProcessing(processingAfterSend());
+      try {
+        return await prepareProviderSessions(providers?.length ? providers : [...activeProviders], isCurrent, false);
+      } finally {
+        if (isCurrent()) setIsProcessing(processingAfterSettle());
+      }
     },
   };
 
@@ -1839,7 +1861,9 @@ export default function App() {
     }).then((cleanup) => {
       if (disposed) cleanup();
       else unlisten = cleanup;
-    }).catch(() => undefined);
+    }).catch((error: unknown) => {
+      if (!disposed) console.error('Local Bridge listener registration failed', error);
+    });
     return () => {
       disposed = true;
       unlisten?.();
@@ -2091,7 +2115,7 @@ export default function App() {
     const isCurrent = () => generation === workflowExecutionGenerationRef.current && currentSessionRef.current === activeSessionId;
     const matches = await matchesReplayConversation(snapshot, question, activeSessionId, messages, sessions, participants);
     if (!matches || !isCurrent()) return 'wrong-conversation';
-    if (!(await prepareProviderSessions(participants, isCurrent))) return 'reset-failed';
+    if ((await prepareProviderSessions(participants, isCurrent)).error) return 'reset-failed';
     if (!isCurrent()) return 'wrong-conversation';
     if (participants.some((provider) => !isSendable(statesRef.current[provider]))) {
       setIsProcessing(false);

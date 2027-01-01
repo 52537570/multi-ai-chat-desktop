@@ -14,7 +14,7 @@ import type { ResponseLanguagePolicy } from './responseLanguage';
 import { isProviderPageReloadedError } from './providerResponse';
 import { isSendable } from './sendability';
 import { persistSnapshotIfEnabled, type SnapshotPersistenceOptions } from './snapshot/persistence';
-import type { SnapshotRedactionTier } from './snapshot/types';
+import type { ExecutionSnapshot, SnapshotRedactionTier } from './snapshot/types';
 import { tearDownWaiters } from './teardown';
 import { cancelPendingStepTimeoutAction } from './stepTimeout';
 
@@ -35,6 +35,8 @@ export interface RunWorkflowParams {
   onSnapshotSaveFailed?: SnapshotPersistenceOptions['onFailure'];
   snapshotRedactionTier?: SnapshotRedactionTier;
   onSnapshotRecorded?: (snapshotId: string) => void;
+  onSnapshotComplete?: (snapshot: ExecutionSnapshot) => void;
+  onError?: (message: string) => void;
   responseLanguagePolicy?: ResponseLanguagePolicy;
 }
 
@@ -85,6 +87,8 @@ async function runPreparedWorkflow({
   onSnapshotSaveFailed,
   snapshotRedactionTier,
   onSnapshotRecorded,
+  onSnapshotComplete,
+  onError,
   responseLanguagePolicy,
 }: RunWorkflowParams): Promise<RunWorkflowResult> {
   const snapshotOptions = {
@@ -100,8 +104,9 @@ async function runPreparedWorkflow({
     const graphOptions = {
       snapshotId,
       isCurrent,
-      onSnapshotComplete: (snapshot: Parameters<typeof persistSnapshotIfEnabled>[0]) => {
+      onSnapshotComplete: (snapshot: ExecutionSnapshot) => {
         onSnapshotRecorded?.(snapshot.snapshotId);
+        onSnapshotComplete?.(snapshot);
         return persistSnapshotIfEnabled(snapshot, snapshotOptions);
       },
       ...(appVersion ? { appVersion } : {}),
@@ -136,8 +141,10 @@ async function runPreparedWorkflow({
     await tearDownWaiters(getInFlightProviders(), { stopClick: true });
     // Stop has already released the controls. A different session may be open.
     if (isCurrent?.() === false) return { ok: true };
-    emitSystemError(workflowFailureText(error, locale));
+    const message = workflowFailureText(error, locale);
+    emitSystemError(message);
     sendWorkflowStatus('');
+    onError?.(message);
     return { ok: true };
   }
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bridge-complete"
+description = "Enables the bridge_complete command without any pre-configured scope."
+commands.allow = ["bridge_complete"]
+
+[[permission]]
+identifier = "deny-bridge-complete"
+description = "Denies the bridge_complete command without any pre-configured scope."
+commands.deny = ["bridge_complete"]

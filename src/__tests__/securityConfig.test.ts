@@ -7,6 +7,7 @@ describe('Tauri control-pane security boundary', () => {
     expect(capability).toMatchObject({ webviews: ['main'] });
     expect(capability).not.toHaveProperty('windows');
     expect(capability).not.toHaveProperty('remote');
+    expect(capability.permissions).toContain('allow-bridge-complete');
   });
 
   it('enables a production CSP while leaving Vite development usable', () => {
