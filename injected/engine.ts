@@ -160,7 +160,7 @@ const RECORDING_BAR = '[data-dictation-recording-controls], [data-testid="audio-
 const EDITORS = 'textarea, .ProseMirror, [contenteditable="true"]';
 const INACTIVE_CONTROL = '[hidden], [inert], [aria-hidden="true"], dialog, [role="dialog"]';
 const CLAUDE_ATTACHMENT = '[data-testid="file-thumbnail"]';
-const CLAUDE_CHUNKED_INPUT_MIN_CHARS = 14_000;
+const CLAUDE_CHUNKED_INPUT_MIN_CHARS = 1_500;
 const CLAUDE_SEND = /^(send( message)?|傳送訊息|送出|发送消息|送信|メッセージを送信|senden|nachricht senden|전송|메시지 보내기|envoyer( le message)?|enviar( mensaje| mensagem)?|invia( messaggio)?|kirim( pesan)?|संदेश भेजें)$/i;
 const CLAUDE_STOP = new Set([
   '停止', '停止回應', '停止回答', '停止回复', '停止回覆', '応答を停止', '回答を停止', '応答を停止する', '回答を停止する',
@@ -1553,8 +1553,8 @@ class InactiveSendOperationError extends Error {
     }
 
     if (draft && activeAdapter && text.length >= CLAUDE_CHUNKED_INPUT_MIN_CHARS) {
-      // Claude has retained only the tail of a single paste at this size. Native
-      // editor input preserves the literal report without invoking paste conversion.
+      // Claude has kept only the last ~1,300–1,500 characters of longer pastes.
+      // Native input preserves the report without invoking paste conversion.
       await insertClaudeTextInChunks(editor, before, text, draft, activeAdapter, assertCanMutate);
       return;
     }

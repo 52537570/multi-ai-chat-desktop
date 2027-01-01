@@ -34,9 +34,9 @@ const META_SEND_BUTTON_SELECTOR = '[data-testid="composer-send-button"]';
 const META_STOP_BUTTON_SELECTOR = '[data-testid="composer-stop-button"]';
 const META_INERT_INPUT_SELECTOR = '[inert] input[aria-label="Ask Meta AI"]';
 const META_INERT_TEXTAREA_SELECTOR = '[inert] textarea[data-ecto-composer-prehydration-input]';
-const LONG_CLAUDE_HANDOFF = [
+const CLAUDE_PASTE_HANDOFF = [
   '请逐条反驳正方论证。', '', '| 论点 | 证据 |', '| --- | --- |',
-  ...Array.from({ length: 150 }, (_, index) => `| 论点 ${index + 1} | 一段包含数字和上下文的长证据，用于验证跨模型交接后的正文。 |`),
+  ...Array.from({ length: 26 }, (_, index) => `| 论点 ${index + 1} | 一段包含数字和上下文的长证据，用于验证跨模型交接后的正文。 |`),
 ].join('\n');
 
 type InputStrategyName = 'default' | 'prosemirror-paste' | 'quill-angular';
@@ -5289,7 +5289,7 @@ describe('injected engine input hardening', () => {
     expect(errorDone(env)?.payload).toContain('composer changed');
   });
 
-  it('sends the exact long Claude prompt from the replacement ProseMirror editor', async () => {
+  it('sends the exact Claude paste from the replacement ProseMirror editor', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });
     const { editorHost, button } = mountClaudePasteComposer(env);
@@ -5313,17 +5313,17 @@ describe('injected engine input hardening', () => {
     const handler = await installEngine(env);
     dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
 
-    send(handler, LONG_CLAUDE_HANDOFF, 'claude');
+    send(handler, CLAUDE_PASTE_HANDOFF, 'claude');
     await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
 
-    expect(submitted).toBe(LONG_CLAUDE_HANDOFF);
+    expect(submitted).toBe(CLAUDE_PASTE_HANDOFF);
     expect(button.clickCount).toBe(1);
     expect(original.events).toEqual(['paste']);
     expect(replacement.events).toEqual([]);
     expect(errorDone(env)).toBeUndefined();
   });
 
-  it('accepts a Claude ProseMirror rebuild that normalizes long-text line breaks', async () => {
+  it('accepts a Claude ProseMirror rebuild that normalizes pasted line breaks', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });
     const { editorHost, button } = mountClaudePasteComposer(env);
@@ -5335,7 +5335,7 @@ describe('injected engine input hardening', () => {
       if (event.type !== 'paste') return;
       original.isConnected = false;
       editorHost.replaceChildren();
-      replacement.setVisibleText(LONG_CLAUDE_HANDOFF.split('\n\n').join('\n'));
+      replacement.setVisibleText(CLAUDE_PASTE_HANDOFF.split('\n\n').join('\n'));
       editorHost.appendChild(replacement);
     };
     button.onClick = () => {
@@ -5345,10 +5345,10 @@ describe('injected engine input hardening', () => {
     const handler = await installEngine(env);
     dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
 
-    send(handler, LONG_CLAUDE_HANDOFF, 'claude');
+    send(handler, CLAUDE_PASTE_HANDOFF, 'claude');
     await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
 
-    expect(submitted).toBe(LONG_CLAUDE_HANDOFF.split('\n\n').join('\n'));
+    expect(submitted).toBe(CLAUDE_PASTE_HANDOFF.split('\n\n').join('\n'));
     expect(button.clickCount).toBe(1);
     expect(original.events).toEqual(['paste']);
     expect(replacement.events).toEqual([]);
@@ -5356,7 +5356,7 @@ describe('injected engine input hardening', () => {
   });
 
   it.each(['same editor', 'new editor', 'new container'] as const)(
-    'finishes a 10,000+ character Claude Markdown paste rendered as rich text in the %s', async (mount) => {
+    'finishes a Claude Markdown paste rendered as rich text in the %s', async (mount) => {
       vi.useFakeTimers();
       const env = createEnv({ inputKind: 'contenteditable' });
       const original = env.input;
@@ -5374,7 +5374,7 @@ describe('injected engine input hardening', () => {
       original.onDispatch = (event) => {
         if (event.type !== 'paste') return;
         pasted = (event as unknown as FakeClipboardEvent).clipboardData!.getData('text/plain');
-        original.setVisibleText(rendered.slice(0, 3500));
+        original.setVisibleText(rendered.slice(0, 200));
         setTimeout(() => {
           if (mount === 'new container') {
             fieldset.isConnected = original.isConnected = button.isConnected = false;
@@ -5410,7 +5410,7 @@ describe('injected engine input hardening', () => {
       }
       await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
 
-      expect(markdown.length).toBeGreaterThan(10_000);
+      expect(markdown.length).toBeLessThan(1_500);
       expect(pasted).toBe(markdown);
       expect(submitted).toBe(rendered);
       expect(env.titleEmits.map(({ payload }) => fillPhase(payload)).filter(Boolean)).toEqual(['start', 'done']);
@@ -5422,7 +5422,7 @@ describe('injected engine input hardening', () => {
     },
   );
 
-  it('submits a long Claude report with DOM links, numbered lists, and horizontal rules', async () => {
+  it('submits a Claude Markdown paste with DOM links, numbered lists, and horizontal rules', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });
     const { button } = mountClaudePasteComposer(env);
@@ -5476,7 +5476,7 @@ describe('injected engine input hardening', () => {
     send(handler, prompt, 'claude');
     await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
 
-    expect(prompt.length).toBeGreaterThan(10_000);
+    expect(prompt.length).toBeLessThan(1_500);
     expect(submitted).toBe(url);
     expect(button.clickCount).toBe(1);
     expect(env.input.events).toEqual(['paste']);
@@ -5514,9 +5514,9 @@ describe('injected engine input hardening', () => {
       const drafts = {
         'foreign opening': ['这是另一个会话的旧草稿。', ...lines],
         'missing final instruction': lines.slice(0, -1),
-        'changed middle': lines.map((line, index) => index >= 78 && index <= 112 ? '新'.repeat(line.length) : line),
-        'truncated body': lines.filter((_, index) => index < 10 || (index >= 51 && index <= 136) || index >= 184),
-        'oversized body': [...lines.slice(0, 25), '已有草稿。'.repeat(700), ...lines.slice(25)],
+        'changed middle': lines.map((line, index) => index >= 12 && index <= 16 ? '新'.repeat(line.length) : line),
+        'truncated body': lines.filter((_, index) => index < 7 || (index >= 10 && index <= 18) || index === lines.length - 1),
+        'oversized body': [...lines.slice(0, 8), '已有草稿。'.repeat(100), ...lines.slice(8)],
       };
       const different = drafts[change].join('\n');
       env.input.dispatchReturn = false;
@@ -5577,7 +5577,7 @@ describe('injected engine input hardening', () => {
     const handler = await installEngine(env);
     dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
 
-    send(handler, LONG_CLAUDE_HANDOFF, 'claude');
+    send(handler, CLAUDE_PASTE_HANDOFF, 'claude');
     await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
     expect(button.clickCount).toBe(0);
     expect(errorDone(env)).toBeUndefined();
@@ -5586,7 +5586,7 @@ describe('injected engine input hardening', () => {
 
     expect(button.clickCount).toBe(1);
     expect(foreignButton.clickCount).toBe(0);
-    expect(pasted).toBe(LONG_CLAUDE_HANDOFF);
+    expect(pasted).toBe(CLAUDE_PASTE_HANDOFF);
     expect(fieldset.contains(chip)).toBe(true);
     expect(original.events).toEqual(['paste']);
     expect(replacement.textContent).toBe('');
@@ -5618,30 +5618,37 @@ describe('injected engine input hardening', () => {
     const handler = await installEngine(env);
     dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
 
-    send(handler, LONG_CLAUDE_HANDOFF, 'claude');
+    send(handler, CLAUDE_PASTE_HANDOFF, 'claude');
     await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
 
-    expect(submitted).toBe(LONG_CLAUDE_HANDOFF);
-    expect(insert).toHaveBeenCalledExactlyOnceWith('insertText', false, LONG_CLAUDE_HANDOFF);
+    expect(submitted).toBe(CLAUDE_PASTE_HANDOFF);
+    expect(insert).toHaveBeenCalledExactlyOnceWith('insertText', false, CLAUDE_PASTE_HANDOFF);
     expect(original.events).toEqual(['paste']);
     expect(replacement.events).toEqual(['input']);
     expect(button.clickCount).toBe(1);
     expect(errorDone(env)).toBeUndefined();
   });
 
-  it.each(['intact', 'remounted', 'prefix overwritten', 'edited before Send'] as const)(
-    'verifies the entire 14,474-character Claude input when the composer is %s', async (scenario) => {
+  it.each([
+    { length: 1_500, tail: 1_335, scenario: 'intact' },
+    { length: 8_000, tail: 1_335, scenario: 'intact' },
+    { length: 14_474, tail: 1_490, scenario: 'intact' },
+    { length: 14_474, tail: 1_490, scenario: 'remounted' },
+    { length: 14_474, tail: 1_490, scenario: 'prefix overwritten' },
+    { length: 14_474, tail: 1_490, scenario: 'edited before Send' },
+  ] as const)(
+    'verifies the entire $length-character Claude input when the composer is $scenario', async ({ length, tail, scenario }) => {
       vi.useFakeTimers();
       const env = createEnv({ inputKind: 'contenteditable' });
       const { editorHost, button } = mountClaudePasteComposer(env);
       const original = env.input;
       const replacement = new FakeElement(env.document, 'div');
       configureClaudeEditor(replacement);
-      const { markdown } = claudeMarkdownHandoff();
+      const { markdown } = claudeMarkdownHandoff(185);
       const heading = '# 核对研报原文和链接\n\n';
       const ending = '\n\n请完整阅读前文表格，从反方角度逐条反驳。';
       const report = heading + '甲'.repeat(1023 - heading.length) + '📊\n' + markdown;
-      const text = (report + '乙'.repeat(1490)).slice(0, 14_474 - ending.length) + ending;
+      const text = (report + '乙'.repeat(tail)).slice(0, length - ending.length) + ending;
       const inserted: string[] = [];
       let live = original;
       let submitted: string | undefined;
@@ -5649,7 +5656,7 @@ describe('injected engine input hardening', () => {
       // Reproduce what a single large paste would do on the affected Claude page.
       original.dispatchReturn = false;
       original.onDispatch = (event) => {
-        if (event.type === 'paste') original.setVisibleText(text.slice(-1490));
+        if (event.type === 'paste') original.setVisibleText(text.slice(-tail));
       };
       env.document.execCommandResult = true;
       env.document.execCommandMutates = true;
@@ -5682,7 +5689,8 @@ describe('injected engine input hardening', () => {
       send(handler, text, 'claude');
       await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS + SEND_FINAL_VERIFY_DELAY_MS);
 
-      expect(text.length).toBe(14_474);
+      expect(text.length).toBe(length);
+      expect(inserted.every((chunk) => [...chunk].length <= 1_024)).toBe(true);
       expect(inserted[0]).toMatch(/📊$/u);
       expect(original.events).not.toContain('paste');
       if (scenario === 'prefix overwritten') {
@@ -5694,7 +5702,7 @@ describe('injected engine input hardening', () => {
         expect(button.clickCount).toBe(0);
         expect(errorDone(env)?.payload).toContain('composer changed before send');
       } else {
-        expect(inserted.length).toBeGreaterThan(10);
+        expect(inserted.length).toBeGreaterThan(1);
         expect(inserted.join('')).toBe(text);
         expect(submitted).toBe(text);
         expect(button.clickCount).toBe(1);
@@ -5705,7 +5713,7 @@ describe('injected engine input hardening', () => {
   );
 
   it.each(['existing attachment', 'other composer', 'changed conversation', 'restored draft'] as const)(
-    'does not activate Claude Send after a long paste with a %s', async (change) => {
+    'does not activate Claude Send after a paste with a %s', async (change) => {
       vi.useFakeTimers();
       const env = createEnv({ inputKind: 'contenteditable' });
       const { fieldset, editorHost, button } = mountClaudePasteComposer(env);
@@ -5725,7 +5733,7 @@ describe('injected engine input hardening', () => {
           editorHost.replaceChildren();
           other.appendChild(chip);
         } else if (change === 'changed conversation') {
-          original.setVisibleText(LONG_CLAUDE_HANDOFF);
+          original.setVisibleText(CLAUDE_PASTE_HANDOFF);
           location.pathname = '/chat/other';
         } else if (change === 'restored draft') {
           original.setVisibleText('user draft');
@@ -5735,7 +5743,7 @@ describe('injected engine input hardening', () => {
       const handler = await installEngine(env);
       dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
 
-      send(handler, LONG_CLAUDE_HANDOFF, 'claude');
+      send(handler, CLAUDE_PASTE_HANDOFF, 'claude');
       await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + INPUT_SELECTOR_TIMEOUT_MS);
 
       expect(button.clickCount).toBe(0);
@@ -6435,12 +6443,12 @@ function configureClaudeEditor(editor: FakeElement): void {
   editor.setAttribute('contenteditable', 'true');
 }
 
-function claudeMarkdownHandoff() {
+function claudeMarkdownHandoff(rowCount = 16) {
   const title = '正方给出的完整论证';
   const paragraph = '请保留每条证据及对应的数据和上下文。';
   const quote = '这是正方引用的历史资料。';
   const conclusion = '请从反方角度逐条反驳上述论点，指出前提、证据和推导中的漏洞。';
-  const rows = Array.from({ length: 185 }, (_, index) => [
+  const rows = Array.from({ length: rowCount }, (_, index) => [
     '论点 ' + (index + 1),
     '这是一条包含完整编号、数据来源和具体背景的长证据，用于确认输入框渲染表格后每一行的内容及顺序均得到保留。',
   ]);
