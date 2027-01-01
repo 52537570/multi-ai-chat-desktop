@@ -44,7 +44,7 @@ interface ClaudeComposerDraft {
   pathname: string;
   attachments: Element[];
   pastedAttachment?: Element;
-  nativeText?: boolean;
+  chunkedInput?: boolean;
   restored?: boolean;
 }
 
@@ -680,13 +680,13 @@ class InactiveSendOperationError extends Error {
     if (!scopedInputs.length) {
       // A new container can confirm a completed paste, but cannot receive a retry
       // intended for the old one. Verify the staged draft and its own Send control.
-      if (!matchesClaudeDraftText(live, draft)) return null;
+      if (!claudeComposerTextMatches(live, pendingPromptText)) return null;
       const replacementScope = live.closest('fieldset, form, [data-testid*="composer"]');
       if (!replacementScope || !sameClaudeAttachments(draft, undefined, replacementScope)) return null;
       const button = querySendButton(activeAdapter, live, replacementScope);
       if (!button || isDisabled(button)) return null;
       draft.scope = replacementScope;
-    } else if (live !== draft.input && elementIsInDocument(draft.input) && !matchesClaudeDraftText(live, draft)) {
+    } else if (live !== draft.input && elementIsInDocument(draft.input) && !claudeComposerTextMatches(live, pendingPromptText)) {
       return null;
     }
     return live;
@@ -720,18 +720,14 @@ class InactiveSendOperationError extends Error {
       if (draft.pastedAttachment) {
         return !getInputText(input).trim() && isClaudePastedAttachment(draft.pastedAttachment);
       }
-      return matchesClaudeDraftText(input, draft);
+      return claudeComposerTextMatches(input, pendingPromptText);
     }
     return inputTextMatches(activeAdapter, input, pendingPromptText);
   }
 
-  function matchesClaudeDraftText(input: Element, draft: ClaudeComposerDraft): boolean {
-    return draft.nativeText ? composerTextMatches(input, pendingPromptText) : claudeComposerTextMatches(input, pendingPromptText);
-  }
-
   function requiresClaudeSendButton(input: Element): boolean {
     const draft = claudeComposerDraft;
-    return Boolean(draft && (draft.pastedAttachment || draft.nativeText || draft.input !== input || !composerTextMatches(input, pendingPromptText)));
+    return Boolean(draft && (draft.pastedAttachment || draft.chunkedInput || draft.input !== input || !composerTextMatches(input, pendingPromptText)));
   }
 
   function acceptClaudePaste(input: Element, draft: ClaudeComposerDraft, handled: boolean): boolean {
@@ -1663,11 +1659,33 @@ class InactiveSendOperationError extends Error {
     }
   }
 
+  function splitClaudeInput(text: string): string[] {
+    const chunks: string[] = [];
+    // The Unicode flag keeps surrogate pairs together at a hard boundary.
+    const windowPattern = /.{1,1024}/gsu;
+    for (let match = windowPattern.exec(text); match; match = windowPattern.exec(text)) {
+      const [windowText] = match;
+      if (windowPattern.lastIndex === text.length) {
+        chunks.push(windowText);
+        break;
+      }
+      const paragraph = [...windowText.matchAll(/\r?\n\r?\n/g)].at(-1);
+      const paragraphEnd = paragraph ? paragraph.index + paragraph[0].length : 0;
+      const lineEnd = windowText.lastIndexOf('\n') + 1;
+      const end = paragraphEnd >= windowText.length / 2 ? paragraphEnd : lineEnd || windowText.length;
+      chunks.push(windowText.slice(0, end));
+      windowPattern.lastIndex = match.index + end;
+    }
+    return chunks;
+  }
+
   async function insertClaudeTextInChunks(
     editor: Element, before: string, text: string, draft: ClaudeComposerDraft,
     activeAdapter: AdapterConfig, assertCanMutate: ChallengeMutationGuard,
   ) {
-    draft.nativeText = true;
+    draft.chunkedInput = true;
+    const chunks = splitClaudeInput(text);
+    const project = (value: string) => compactVisibleText(claudeMarkdownLines(value).join(' '));
     const findEditor = () => {
       assertCanMutate();
       if (!sameClaudePage(draft)) throw claudeLookupError(draft);
@@ -1678,9 +1696,11 @@ class InactiveSendOperationError extends Error {
       return live;
     };
     let written = 0;
-    let expected = before;
-    // Bound each insertion and keep surrogate pairs intact at chunk boundaries.
-    for (const [chunk] of text.matchAll(/.{1,1024}/gsu)) {
+    let previousLength = project(before).length;
+    let previousExpectedLength = previousLength;
+    let previousTail = '';
+    for (const [index, chunk] of chunks.entries()) {
+      const position = 'chunk=' + (index + 1) + '/' + chunks.length;
       if (findEditor() !== editor) throw claudeLookupError(draft);
       if (!editor.contains(document.activeElement)) tryFocus(editor, 'composer');
       const selection = window.getSelection();
@@ -1691,24 +1711,38 @@ class InactiveSendOperationError extends Error {
       selection.removeAllRanges();
       selection.addRange(range);
       if (findEditor() !== editor) throw claudeLookupError(draft);
-      if (!editor.contains(document.activeElement) || getInputText(editor) !== expected) {
-        throw new InputInjectionError('[chunk-draft-changed] composer changed during injection');
+      const visible = getInputText(editor);
+      const actual = project(visible);
+      const draftChanged = written
+        ? actual.length < previousLength * 0.75 || !actual.endsWith(previousTail)
+        : visible !== before;
+      if (!editor.contains(document.activeElement) || draftChanged) {
+        throw new InputInjectionError('[chunk-draft-changed] composer changed during injection ' + position +
+          ' prevLen=' + previousLength + ' actLen=' + actual.length + ' expLen=' + previousExpectedLength);
       }
       if (!execInsertText(chunk)) throw new InputInjectionError('[chunk-insert-failed] native insertText returned false');
       written += chunk.length;
-      const prefix = text.slice(0, written);
+      const prefix = project(text.slice(0, written));
+      const tail = prefix.slice(-40);
+      const minLength = Math.max(prefix.length, index ? actual.length : 0) * 0.75;
+      let actualLength = 0;
       // Give ProseMirror's DOM observer a turn to reconcile before the next append.
       await sleep(0);
       const landed = await retryLookup(() => {
         const live = findEditor();
-        return live && composerTextMatches(live, prefix) ? live : null;
+        if (!live) return null;
+        const content = project(getInputText(live));
+        actualLength = content.length;
+        return actualLength >= minLength && content.endsWith(tail) ? live : null;
       }, { timeoutMs: SEND_BUTTON_SELECTOR_TIMEOUT_MS });
       if (!landed) {
-        const actual = getInputText(findEditor()).length;
-        throw new InputInjectionError(`[chunk-text-mismatch] composer changed during injection exp=${written} act=${actual}`);
+        throw new InputInjectionError('[chunk-text-mismatch] composer changed during injection ' + position +
+          ' prevLen=' + previousLength + ' actLen=' + actualLength + ' expLen=' + prefix.length);
       }
       editor = landed;
-      expected = getInputText(editor);
+      previousLength = actualLength;
+      previousExpectedLength = prefix.length;
+      previousTail = tail;
     }
   }
 

@@ -5645,7 +5645,7 @@ describe('injected engine input hardening', () => {
       const replacement = new FakeElement(env.document, 'div');
       configureClaudeEditor(replacement);
       const { markdown } = claudeMarkdownHandoff(185);
-      const heading = '# 核对研报原文和链接\n\n';
+      const heading = '# 核对研报原文和链接 ';
       const ending = '\n\n请完整阅读前文表格，从反方角度逐条反驳。';
       const report = heading + '甲'.repeat(1023 - heading.length) + '📊\n' + markdown;
       const text = (report + '乙'.repeat(tail)).slice(0, length - ending.length) + ending;
@@ -5676,7 +5676,9 @@ describe('injected engine input hardening', () => {
           if (scenario === 'prefix overwritten') setTimeout(() => live.setVisibleText(value!), 0);
         }
         if (scenario === 'edited before Send' && inserted.join('').length === text.length) {
-          setTimeout(() => live.setVisibleText(text.replace('论点 38', '论点 83')), 25);
+          const from = Math.floor(text.length / 4);
+          const to = Math.floor(text.length * 3 / 4);
+          setTimeout(() => live.setVisibleText(text.slice(0, from) + '新'.repeat(to - from) + text.slice(to)), 25);
         }
       };
       button.onClick = () => {
@@ -5707,6 +5709,90 @@ describe('injected engine input hardening', () => {
         expect(submitted).toBe(text);
         expect(button.clickCount).toBe(1);
         expect(env.titleEmits.map(({ payload }) => fillPhase(payload)).filter(Boolean)).toEqual(['start', 'done']);
+        expect(errorDone(env)).toBeUndefined();
+      }
+    },
+  );
+
+  it.each(['reflows Markdown', 'loses the draft'] as const)(
+    'checks chunk boundaries and the cumulative Claude draft when the composer %s', async (change) => {
+      vi.useFakeTimers();
+      const env = createEnv({ inputKind: 'contenteditable' });
+      const { button } = mountClaudePasteComposer(env);
+      const sections = Array.from({ length: 3 }, (_, index) => {
+        const heading = '研报第 ' + (index + 1) + ' 节';
+        const body = '须保留每段分析里的完整数据和反例。'.repeat(43);
+        const bold = '关键证据 ' + (index + 1);
+        const label = '原始资料 ' + (index + 1);
+        const href = 'https://example.com/evidence/' + (index + 1);
+        const end = '。请核对这一节的编号和来源。';
+        const markdown = '## ' + heading + '\n' + body + '  **' + bold + '** [' + label + '](' + href + ')' + end;
+        const visible = heading + '\n' + body + '  ' + bold + ' ' + label + end;
+        return { heading, body, bold, label, href, end, markdown, visible };
+      });
+      const expectedChunks = sections.map(({ markdown }, index) => markdown + (index < sections.length - 1 ? '\n\n' : ''));
+      const prompt = expectedChunks.join('');
+      const inserted: string[] = [];
+      let visible = '';
+      let submitted: string | undefined;
+      let submittedLinks: Array<string | null> = [];
+      Object.defineProperty(env.input, 'innerText', { get: () => visible });
+
+      env.document.execCommandResult = true;
+      env.document.onExecCommand = (_command, value) => {
+        inserted.push(value!);
+        // The editor consumes Markdown as it processes each native insertion.
+        env.input.replaceChildren();
+        const written = sections.slice(0, inserted.length);
+        for (const { heading, body, bold, label, href, end } of written) {
+          const paragraph = new ReplyElement(env.document, 'p');
+          const link = new ReplyElement(env.document, 'a', label);
+          link.setAttribute('href', href);
+          paragraph.appendChild(new ReplyElement(env.document, 'span', body + '  '));
+          paragraph.appendChild(new ReplyElement(env.document, 'strong', bold));
+          paragraph.appendChild(new ReplyElement(env.document, 'span', ' '));
+          paragraph.appendChild(link);
+          paragraph.appendChild(new ReplyElement(env.document, 'span', end));
+          env.input.appendChild(new ReplyElement(env.document, 'h2', heading));
+          env.input.appendChild(paragraph);
+        }
+        visible = written.map((section) => section.visible).join('\n\n');
+      };
+      const addRange = env.document.selection.addRange.bind(env.document.selection);
+      vi.spyOn(env.document.selection, 'addRange').mockImplementation((range) => {
+        addRange(range);
+        if (!range.collapsedToEnd) return;
+        // ProseMirror can reflow the previous content as the selection moves.
+        if (change === 'loses the draft') {
+          env.input.replaceChildren();
+          visible = '';
+        } else {
+          visible = visible.replace(/\s+/g, ' ');
+        }
+      });
+      button.onClick = () => {
+        submitted = visible;
+        submittedLinks = env.input.querySelectorAll('a').map((link) => link.getAttribute('href'));
+        env.input.replaceChildren();
+        visible = '';
+      };
+      const handler = await installEngine(env);
+      dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+      send(handler, prompt, 'claude');
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
+
+      expect(prompt.length).toBeGreaterThan(1_500);
+      expect(env.input.events).not.toContain('paste');
+      if (change === 'loses the draft') {
+        expect(inserted).toEqual(expectedChunks.slice(0, 1));
+        expect(button.clickCount).toBe(0);
+        expect(errorDone(env)?.payload).toMatch(/\[chunk-draft-changed\].*chunk=2\/3 prevLen=[1-9]\d* actLen=0 expLen=[1-9]\d*/);
+      } else {
+        expect(inserted).toEqual(expectedChunks);
+        expect(submitted).toBe(sections.map((section) => section.visible).join('\n\n'));
+        expect(submittedLinks).toEqual(sections.map((section) => section.href));
+        expect(button.clickCount).toBe(1);
         expect(errorDone(env)).toBeUndefined();
       }
     },
