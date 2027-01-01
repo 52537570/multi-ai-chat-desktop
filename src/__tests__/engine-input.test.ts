@@ -5629,6 +5629,81 @@ describe('injected engine input hardening', () => {
     expect(errorDone(env)).toBeUndefined();
   });
 
+  it.each(['intact', 'remounted', 'prefix overwritten', 'edited before Send'] as const)(
+    'verifies the entire 14,474-character Claude input when the composer is %s', async (scenario) => {
+      vi.useFakeTimers();
+      const env = createEnv({ inputKind: 'contenteditable' });
+      const { editorHost, button } = mountClaudePasteComposer(env);
+      const original = env.input;
+      const replacement = new FakeElement(env.document, 'div');
+      configureClaudeEditor(replacement);
+      const { markdown } = claudeMarkdownHandoff();
+      const heading = '# 核对研报原文和链接\n\n';
+      const ending = '\n\n请完整阅读前文表格，从反方角度逐条反驳。';
+      const report = heading + '甲'.repeat(1023 - heading.length) + '📊\n' + markdown;
+      const text = (report + '乙'.repeat(1490)).slice(0, 14_474 - ending.length) + ending;
+      const inserted: string[] = [];
+      let live = original;
+      let submitted: string | undefined;
+
+      // Reproduce what a single large paste would do on the affected Claude page.
+      original.dispatchReturn = false;
+      original.onDispatch = (event) => {
+        if (event.type === 'paste') original.setVisibleText(text.slice(-1490));
+      };
+      env.document.execCommandResult = true;
+      env.document.execCommandMutates = true;
+      env.document.onExecCommand = (command, value) => {
+        expect(command).toBe('insertText');
+        expect(env.document.selection.range).toMatchObject({ target: live, collapsedToEnd: inserted.length > 0 });
+        expect(live.textContent).toBe(inserted.join(''));
+        inserted.push(value!);
+        if (inserted.length === 2) {
+          if (scenario === 'remounted') setTimeout(() => {
+            original.isConnected = false;
+            editorHost.replaceChildren();
+            replacement.setVisibleText(original.textContent);
+            editorHost.appendChild(replacement);
+            live = replacement;
+          }, 0);
+          if (scenario === 'prefix overwritten') setTimeout(() => live.setVisibleText(value!), 0);
+        }
+        if (scenario === 'edited before Send' && inserted.join('').length === text.length) {
+          setTimeout(() => live.setVisibleText(text.replace('论点 38', '论点 83')), 25);
+        }
+      };
+      button.onClick = () => {
+        submitted = live.textContent;
+        live.setVisibleText('');
+      };
+      const handler = await installEngine(env);
+      dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+      send(handler, text, 'claude');
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS + SEND_FINAL_VERIFY_DELAY_MS);
+
+      expect(text.length).toBe(14_474);
+      expect(inserted[0]).toMatch(/📊$/u);
+      expect(original.events).not.toContain('paste');
+      if (scenario === 'prefix overwritten') {
+        expect(inserted).toHaveLength(2);
+        expect(button.clickCount).toBe(0);
+        expect(errorDone(env)?.payload).toContain('[chunk-text-mismatch]');
+      } else if (scenario === 'edited before Send') {
+        expect(inserted.join('')).toBe(text);
+        expect(button.clickCount).toBe(0);
+        expect(errorDone(env)?.payload).toContain('composer changed before send');
+      } else {
+        expect(inserted.length).toBeGreaterThan(10);
+        expect(inserted.join('')).toBe(text);
+        expect(submitted).toBe(text);
+        expect(button.clickCount).toBe(1);
+        expect(env.titleEmits.map(({ payload }) => fillPhase(payload)).filter(Boolean)).toEqual(['start', 'done']);
+        expect(errorDone(env)).toBeUndefined();
+      }
+    },
+  );
+
   it.each(['existing attachment', 'other composer', 'changed conversation', 'restored draft'] as const)(
     'does not activate Claude Send after a long paste with a %s', async (change) => {
       vi.useFakeTimers();
@@ -7156,9 +7231,28 @@ class FakeFragment {
   }
 }
 
+class FakeRange {
+  target: Element | null = null;
+  collapsedToEnd = false;
+
+  selectNodeContents(el: Element) {
+    this.target = el;
+    this.collapsedToEnd = false;
+  }
+
+  collapse(toStart: boolean) {
+    this.collapsedToEnd = !toStart;
+  }
+}
+
 class FakeDocument {
   env?: FakeDomEnv;
   activeElement: Element | null = null;
+  readonly selection = {
+    range: null as FakeRange | null,
+    removeAllRanges() { this.range = null; },
+    addRange(range: FakeRange) { this.range = range; },
+  };
   private nextDocumentOrder = 0;
   private readonly allElements: FakeElement[] = [];
   readonly body = new FakeElement(this, 'body');
@@ -7224,11 +7318,7 @@ class FakeDocument {
   }
 
   createRange() {
-    return {
-      selectNodeContents(_el: Element) {
-        // no-op for fake selection
-      },
-    };
+    return new FakeRange();
   }
 
   createTreeWalker(_root: FakeElement, _whatToShow: number) {
@@ -7250,7 +7340,9 @@ class FakeDocument {
   execCommand(command: string, _showUi?: boolean, value?: string): boolean {
     this.onExecCommand?.(command, value);
     if (this.execCommandMutates && command === 'insertText' && this.activeElement instanceof FakeElement) {
-      this.activeElement.setVisibleText(value ?? '');
+      const range = this.selection.range;
+      const append = range?.target === this.activeElement && range.collapsedToEnd;
+      this.activeElement.setVisibleText((append ? this.activeElement.textContent : '') + (value ?? ''));
     }
     return this.execCommandResult;
   }
@@ -7283,7 +7375,7 @@ function installEngineGlobals(env: FakeDomEnv) {
     clearInterval: typeof clearInterval;
     setTimeout: typeof setTimeout;
     clearTimeout: typeof clearTimeout;
-    getSelection: () => { removeAllRanges: () => void; addRange: (_range: unknown) => void };
+    getSelection: () => FakeDocument['selection'];
     HTMLTextAreaElement: typeof FakeTextAreaElement;
     HTMLInputElement: typeof FakeInputElement;
   } = {
@@ -7299,14 +7391,7 @@ function installEngineGlobals(env: FakeDomEnv) {
     clearInterval: globalThis.clearInterval.bind(globalThis),
     setTimeout: globalThis.setTimeout.bind(globalThis),
     clearTimeout: globalThis.clearTimeout.bind(globalThis),
-    getSelection: () => ({
-      removeAllRanges() {
-        // no-op
-      },
-      addRange(_range: unknown) {
-        // no-op
-      },
-    }),
+    getSelection: () => env.document.selection,
     HTMLTextAreaElement: FakeTextAreaElement,
     HTMLInputElement: FakeInputElement,
   };

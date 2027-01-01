@@ -44,6 +44,7 @@ interface ClaudeComposerDraft {
   pathname: string;
   attachments: Element[];
   pastedAttachment?: Element;
+  nativeText?: boolean;
   restored?: boolean;
 }
 
@@ -159,6 +160,7 @@ const RECORDING_BAR = '[data-dictation-recording-controls], [data-testid="audio-
 const EDITORS = 'textarea, .ProseMirror, [contenteditable="true"]';
 const INACTIVE_CONTROL = '[hidden], [inert], [aria-hidden="true"], dialog, [role="dialog"]';
 const CLAUDE_ATTACHMENT = '[data-testid="file-thumbnail"]';
+const CLAUDE_CHUNKED_INPUT_MIN_CHARS = 14_000;
 const CLAUDE_SEND = /^(send( message)?|傳送訊息|送出|发送消息|送信|メッセージを送信|senden|nachricht senden|전송|메시지 보내기|envoyer( le message)?|enviar( mensaje| mensagem)?|invia( messaggio)?|kirim( pesan)?|संदेश भेजें)$/i;
 const CLAUDE_STOP = new Set([
   '停止', '停止回應', '停止回答', '停止回复', '停止回覆', '応答を停止', '回答を停止', '応答を停止する', '回答を停止する',
@@ -678,13 +680,13 @@ class InactiveSendOperationError extends Error {
     if (!scopedInputs.length) {
       // A new container can confirm a completed paste, but cannot receive a retry
       // intended for the old one. Verify the staged draft and its own Send control.
-      if (!claudeComposerTextMatches(live, pendingPromptText)) return null;
+      if (!matchesClaudeDraftText(live, draft)) return null;
       const replacementScope = live.closest('fieldset, form, [data-testid*="composer"]');
       if (!replacementScope || !sameClaudeAttachments(draft, undefined, replacementScope)) return null;
       const button = querySendButton(activeAdapter, live, replacementScope);
       if (!button || isDisabled(button)) return null;
       draft.scope = replacementScope;
-    } else if (live !== draft.input && elementIsInDocument(draft.input) && !claudeComposerTextMatches(live, pendingPromptText)) {
+    } else if (live !== draft.input && elementIsInDocument(draft.input) && !matchesClaudeDraftText(live, draft)) {
       return null;
     }
     return live;
@@ -718,13 +720,18 @@ class InactiveSendOperationError extends Error {
       if (draft.pastedAttachment) {
         return !getInputText(input).trim() && isClaudePastedAttachment(draft.pastedAttachment);
       }
+      return matchesClaudeDraftText(input, draft);
     }
     return inputTextMatches(activeAdapter, input, pendingPromptText);
   }
 
+  function matchesClaudeDraftText(input: Element, draft: ClaudeComposerDraft): boolean {
+    return draft.nativeText ? composerTextMatches(input, pendingPromptText) : claudeComposerTextMatches(input, pendingPromptText);
+  }
+
   function requiresClaudeSendButton(input: Element): boolean {
     const draft = claudeComposerDraft;
-    return Boolean(draft && (draft.pastedAttachment || draft.input !== input || !composerTextMatches(input, pendingPromptText)));
+    return Boolean(draft && (draft.pastedAttachment || draft.nativeText || draft.input !== input || !composerTextMatches(input, pendingPromptText)));
   }
 
   function acceptClaudePaste(input: Element, draft: ClaudeComposerDraft, handled: boolean): boolean {
@@ -1545,6 +1552,13 @@ class InactiveSendOperationError extends Error {
       return;
     }
 
+    if (draft && activeAdapter && text.length >= CLAUDE_CHUNKED_INPUT_MIN_CHARS) {
+      // Claude has retained only the tail of a single paste at this size. Native
+      // editor input preserves the literal report without invoking paste conversion.
+      await insertClaudeTextInChunks(editor, before, text, draft, activeAdapter, assertCanMutate);
+      return;
+    }
+
     let pasteHandled = false;
     try {
       const selection = window.getSelection();
@@ -1646,6 +1660,55 @@ class InactiveSendOperationError extends Error {
       editor.appendChild(p);
       editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
       assertCanMutate();
+    }
+  }
+
+  async function insertClaudeTextInChunks(
+    editor: Element, before: string, text: string, draft: ClaudeComposerDraft,
+    activeAdapter: AdapterConfig, assertCanMutate: ChallengeMutationGuard,
+  ) {
+    draft.nativeText = true;
+    const findEditor = () => {
+      assertCanMutate();
+      if (!sameClaudePage(draft)) throw claudeLookupError(draft);
+      const live = querySendInput(activeAdapter);
+      if (!sameClaudeAttachments(draft)) {
+        throw new InputInjectionError('[chunk-attachments-changed] composer changed during injection');
+      }
+      return live;
+    };
+    let written = 0;
+    let expected = before;
+    // Bound each insertion and keep surrogate pairs intact at chunk boundaries.
+    for (const [chunk] of text.matchAll(/.{1,1024}/gsu)) {
+      if (findEditor() !== editor) throw claudeLookupError(draft);
+      if (!editor.contains(document.activeElement)) tryFocus(editor, 'composer');
+      const selection = window.getSelection();
+      if (!selection) throw new InputInjectionError('[chunk-selection] composer selection unavailable');
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      if (written) range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      if (findEditor() !== editor) throw claudeLookupError(draft);
+      if (!editor.contains(document.activeElement) || getInputText(editor) !== expected) {
+        throw new InputInjectionError('[chunk-draft-changed] composer changed during injection');
+      }
+      if (!execInsertText(chunk)) throw new InputInjectionError('[chunk-insert-failed] native insertText returned false');
+      written += chunk.length;
+      const prefix = text.slice(0, written);
+      // Give ProseMirror's DOM observer a turn to reconcile before the next append.
+      await sleep(0);
+      const landed = await retryLookup(() => {
+        const live = findEditor();
+        return live && composerTextMatches(live, prefix) ? live : null;
+      }, { timeoutMs: SEND_BUTTON_SELECTOR_TIMEOUT_MS });
+      if (!landed) {
+        const actual = getInputText(findEditor()).length;
+        throw new InputInjectionError(`[chunk-text-mismatch] composer changed during injection exp=${written} act=${actual}`);
+      }
+      editor = landed;
+      expected = getInputText(editor);
     }
   }
 
