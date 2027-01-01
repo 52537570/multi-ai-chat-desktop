@@ -5422,15 +5422,103 @@ describe('injected engine input hardening', () => {
     },
   );
 
-  it.each(['missing final instruction', 'changed middle row'] as const)(
+  it('submits a long Claude report with DOM links, numbered lists, and horizontal rules', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    const { button } = mountClaudePasteComposer(env);
+    const { markdown, rendered } = claudeMarkdownHandoff();
+    const label = '证据索引和完整的历史数据说明';
+    const url = 'https://example.com/evidence/Report_(2027)?source=research';
+    const first = '读取资料说明并核对文中列出的原始数据';
+    const second = '区分事实与推测，逐项核对前提';
+    const third = '按原始编号逐条核对';
+    const prompt = [
+      '## [' + label + '](' + url + ')', '---',
+      '1. ' + first, '2) ' + second, '- ' + third,
+      '***', '记录 `offset` 与 \\[原始标记\\]。', markdown,
+    ].join('\n\n');
+    // ProseMirror renders typographic punctuation in a body paragraph outside the anchors.
+    const report = rendered.replace('数据和上下文。', '数据和上下文！');
+    const visible = [label, first, second, third, '记录 offset 与 [原始标记]。', report].join('\n');
+    let submitted: string | undefined;
+
+    env.input.dispatchReturn = false;
+    env.input.onDispatch = (event) => {
+      if (event.type !== 'paste') return;
+      const make = (tag: string, content = '') => new ReplyElement(env.document, tag, content);
+      const heading = make('h2');
+      const link = make('a', label);
+      link.setAttribute('href', url);
+      heading.appendChild(link);
+      const ordered = make('ol');
+      ordered.appendChild(make('li', first));
+      ordered.appendChild(make('li', second));
+      const unordered = make('ul');
+      unordered.appendChild(make('li', third));
+      const codeLine = make('p');
+      codeLine.appendChild(make('span', '记录 '));
+      codeLine.appendChild(make('code', 'offset'));
+      codeLine.appendChild(make('span', ' 与 [原始标记]。'));
+      for (const child of [heading, make('hr'), ordered, unordered, make('hr'), codeLine, make('p', report)]) {
+        env.input.appendChild(child);
+      }
+      // The layout text excludes href, invisible CSS list markers, and rules.
+      Object.defineProperty(env.input, 'innerText', { configurable: true, value: visible });
+    };
+    button.onClick = () => {
+      submitted = env.input.querySelector('a')?.getAttribute('href') ?? undefined;
+      Reflect.deleteProperty(env.input, 'innerText');
+      env.input.replaceChildren();
+    };
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+    send(handler, prompt, 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
+
+    expect(prompt.length).toBeGreaterThan(10_000);
+    expect(submitted).toBe(url);
+    expect(button.clickCount).toBe(1);
+    expect(env.input.events).toEqual(['paste']);
+    expect(env.titleEmits.map(({ payload }) => fillPhase(payload)).filter(Boolean)).toEqual(['start', 'done']);
+    expect(errorDone(env)).toBeUndefined();
+  });
+
+  it('requires an exact normalized match for a short Claude draft even when its anchors match', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    const { button } = mountClaudePasteComposer(env);
+    const prompt = '首'.repeat(64) + '甲'.repeat(32) + '正文'.repeat(175) + '\n请逐条核对原始证据。';
+    env.input.dispatchReturn = false;
+    env.input.onDispatch = (event) => {
+      if (event.type === 'paste') env.input.setVisibleText(prompt.replace('甲', '乙'));
+    };
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+    send(handler, prompt, 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
+
+    expect(prompt.length).toBeLessThanOrEqual(500);
+    expect(button.clickCount).toBe(0);
+    expect(errorDone(env)?.payload).toMatch(/\[paste-text-mismatch\].*head=1 mid=1 tail=1/);
+  });
+
+  it.each(['foreign opening', 'missing final instruction', 'changed middle', 'truncated body', 'oversized body'] as const)(
     'rejects a rich Claude draft with a %s even when Send is enabled', async (change) => {
       vi.useFakeTimers();
       const env = createEnv({ inputKind: 'contenteditable' });
       const { button } = mountClaudePasteComposer(env);
       const { markdown, rendered } = claudeMarkdownHandoff();
-      const different = change === 'missing final instruction'
-        ? rendered.slice(0, rendered.lastIndexOf('\n'))
-        : rendered.replace('论点 123\t', '论点 999\t');
+      const lines = rendered.split('\n');
+      const drafts = {
+        'foreign opening': ['这是另一个会话的旧草稿。', ...lines],
+        'missing final instruction': lines.slice(0, -1),
+        'changed middle': lines.map((line, index) => index >= 78 && index <= 112 ? '新'.repeat(line.length) : line),
+        'truncated body': lines.filter((_, index) => index < 10 || (index >= 51 && index <= 136) || index >= 184),
+        'oversized body': [...lines.slice(0, 25), '已有草稿。'.repeat(700), ...lines.slice(25)],
+      };
+      const different = drafts[change].join('\n');
       env.input.dispatchReturn = false;
       env.input.onDispatch = (event) => {
         if (event.type === 'paste') env.input.setVisibleText(different);
@@ -5444,7 +5532,14 @@ describe('injected engine input hardening', () => {
       expect(env.titleEmits.map(({ payload }) => fillPhase(payload)).filter(Boolean)).toEqual(['start']);
       expect(button.clickCount).toBe(0);
       expect(env.input.textContent).toBe(different);
-      expect(errorDone(env)?.payload).toContain('[paste-text-mismatch]');
+      const diagnostic = String(errorDone(env)?.payload).match(/\[paste-text-mismatch\].*exp=(\d+) act=(\d+) head=(\d) mid=(\d) tail=(\d)/);
+      expect(diagnostic).not.toBeNull();
+      const [, exp, act, head, mid, tail] = diagnostic!;
+      expect(head).toBe(change === 'foreign opening' ? '0' : '1');
+      expect(mid).toBe(change === 'changed middle' ? '0' : '1');
+      expect(tail).toBe(change === 'missing final instruction' ? '0' : '1');
+      if (change === 'truncated body') expect(Number(act) / Number(exp)).toBeLessThan(0.75);
+      if (change === 'oversized body') expect(Number(act) / Number(exp)).toBeGreaterThan(1.25);
     },
   );
 

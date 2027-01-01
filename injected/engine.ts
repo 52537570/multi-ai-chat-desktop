@@ -677,7 +677,7 @@ class InactiveSendOperationError extends Error {
     const [live] = inputs;
     if (!scopedInputs.length) {
       // A new container can confirm a completed paste, but cannot receive a retry
-      // intended for the old one. Require the full draft and its own Send control.
+      // intended for the old one. Verify the staged draft and its own Send control.
       if (!claudeComposerTextMatches(live, pendingPromptText)) return null;
       const replacementScope = live.closest('fieldset, form, [data-testid*="composer"]');
       if (!replacementScope || !sameClaudeAttachments(draft, undefined, replacementScope)) return null;
@@ -1457,9 +1457,9 @@ class InactiveSendOperationError extends Error {
     const after = getInputText(editor);
     if (adapter?.provider === 'claude' && claudeComposerDraft) {
       const live = querySendInput(adapter);
-      if (live && live !== editor && claudeComposerTextMatches(live, text)) return;
+      if (live && live !== editor && claudeComposerTextMatches(live, text, false)) return;
     }
-    if (after !== before && after.trim() && !inputTextMatches(adapter, editor, text)) {
+    if (after !== before && after.trim() && !inputTextMatches(adapter, editor, text, false)) {
       throw new InputInjectionError('[text-mismatch] composer changed during injection');
     }
   }
@@ -1591,7 +1591,10 @@ class InactiveSendOperationError extends Error {
       const current = querySendInput(activeAdapter);
       if (!current) throw claudeLookupError(draft);
       if (!sameClaudeAttachments(draft)) throw new InputInjectionError('[attachments-changed] composer changed during injection');
-      if (pasteHandled) throw new InputInjectionError('[paste-text-mismatch] composer changed during injection');
+      if (pasteHandled) {
+        const { exp, act, head, mid, tail } = inspectClaudeComposer(current, text);
+        throw new InputInjectionError(`[paste-text-mismatch] composer changed during injection exp=${exp} act=${act} head=${Number(head)} mid=${Number(mid)} tail=${Number(tail)}`);
+      }
       if (current !== editor) {
         // An unhandled paste may have detached the editor without staging a draft.
         // One insertion into its empty replacement is safe inside the original scope.
@@ -2539,22 +2542,58 @@ class InactiveSendOperationError extends Error {
     return rich(actual) === rich(normalize(expected));
   }
 
-  function claudeComposerTextMatches(input: Element, expected: string): boolean {
+  function claudeComposerTextMatches(input: Element, expected: string, allowCoverage = true): boolean {
     if (composerTextMatches(input, expected)) return true;
-    const actual = getInputText(input);
-    const expectedContent = claudeMarkdownProjection(expected);
-    // Compare all visible content in order, including the final instruction. The
-    // projection accounts for Markdown syntax consumed when building ProseMirror nodes.
-    return Boolean(expectedContent) && (claudeMarkdownProjection(actual) === expectedContent ||
-      claudeMarkdownProjection(serializeResponseText(input)) === expectedContent);
+    return inspectClaudeComposer(input, expected, allowCoverage).matches;
   }
 
-  function claudeMarkdownProjection(value: string): string {
+  function inspectClaudeComposer(input: Element, expected: string, allowCoverage = true) {
+    const expectedLines = claudeMarkdownLines(expected);
+    const expectedContent = expectedLines.join(' ');
+    const exp = expectedContent.length;
+    const headAnchor = expectedContent.slice(0, 64);
+    const tailAnchor = expectedLines.at(-1) ?? '';
+    const body = expectedContent.slice(headAnchor.length, exp - tailAnchor.length);
+    const middleAnchors = [1 / 3, 1 / 2, 2 / 3].map((fraction) => {
+      const center = Math.floor(body.length * fraction);
+      return body.slice(Math.max(0, center - 24), center + 24).trim();
+    });
+    const compare = (text: string) => {
+      const actual = claudeMarkdownLines(text).join(' ');
+      const act = actual.length;
+      const head = Boolean(headAnchor) && actual.startsWith(headAnchor);
+      const tail = Boolean(tailAnchor) && actual.endsWith(tailAnchor);
+      // Search in order and keep the samples between the required head and tail.
+      let offset = headAnchor.length;
+      const mid = middleAnchors.every((anchor) => {
+        if (!anchor) return false;
+        const index = actual.indexOf(anchor, offset);
+        if (index < 0 || index + anchor.length > act - tailAnchor.length) return false;
+        offset = index + anchor.length;
+        return true;
+      });
+      const covered = act >= exp * 0.75 && act <= exp * 1.25;
+      const matches = exp > 0 && (actual === expectedContent ||
+        (allowCoverage && expected.length > 500 && covered && head && mid && tail));
+      return { matches, exp, act, head, mid, tail };
+    };
+    const visible = compare(getInputText(input));
+    if (visible.matches) return visible;
+    // The serializer preserves block and cell boundaries when innerText is unavailable.
+    const serialized = compare(serializeResponseText(input));
+    return serialized.matches ? serialized : visible;
+  }
+
+  function claudeMarkdownLines(value: string): string[] {
+    const rule = /^[ \t]*(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,})$/;
     const lines = value.replace(/\r\n?/g, '\n').split('\n').map((line) => line
       .replace(/^(?:[ \t]*>[ \t]?)+/, '')
+      .replace(rule, '')
       .replace(/^[ \t]*(?:#{1,6}|[-+*]|\d+[.)])[ \t]+/, '')
-      .replace(/(\*\*|__|~~)(\S[^\r\n]*?)\1/g, '$2')
-      .replace(/(?<![\w*_])([*_])(\S[^\r\n]*?)\1(?![\w*_])/g, '$2'));
+      .replace(/(?<![!\\])\[([^\]]+)\]\((?:\\.|[^\\()]|\([^()]*\))*\)/g, '$1')
+      .replace(/(?<![`\\])(`+)(?!`)(.+?)(?<!`)\1(?!`)/g, '$2')
+      .replace(/(?<!\\)(\*\*|__|~~)(\S.*?)\1/g, '$2')
+      .replace(/(?<![\w*_\\])([*_])(\S.*?)\1(?![\w*_])/g, '$2'));
     const separator = /^[ \t]*\|?[ \t]*:?-{3,}:?(?:[ \t]*\|[ \t]*:?-{3,}:?)+[ \t]*\|?[ \t]*$/;
     const tablePipe = /(?<!\\)\|/g;
     const content: string[] = [];
@@ -2567,15 +2606,18 @@ class InactiveSendOperationError extends Error {
       } else if (!line.includes('|')) {
         inTable = false;
       }
-      content.push(inTable ? line.replace(tablePipe, ' ') : line);
+      const text = (inTable ? line.replace(tablePipe, ' ') : line)
+        .replace(/\\([!-/:-@[-`{-~])/g, '$1')
+        .replace(/\s+/g, ' ').trim();
+      if (text) content.push(text);
     }
-    return content.join(' ').replace(/\s+/g, ' ').trim();
+    return content;
   }
 
-  function inputTextMatches(activeAdapter: AdapterConfig | undefined, input: Element, expected: string): boolean {
+  function inputTextMatches(activeAdapter: AdapterConfig | undefined, input: Element, expected: string, allowCoverage = true): boolean {
     return activeAdapter?.provider === 'claude' && activeAdapter.adapterVersion === 7 &&
       activeAdapter.inputStrategy === 'prosemirror-paste'
-      ? claudeComposerTextMatches(input, expected)
+      ? claudeComposerTextMatches(input, expected, allowCoverage)
       : composerTextMatches(input, expected);
   }
 
