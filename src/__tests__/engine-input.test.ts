@@ -34,6 +34,10 @@ const META_SEND_BUTTON_SELECTOR = '[data-testid="composer-send-button"]';
 const META_STOP_BUTTON_SELECTOR = '[data-testid="composer-stop-button"]';
 const META_INERT_INPUT_SELECTOR = '[inert] input[aria-label="Ask Meta AI"]';
 const META_INERT_TEXTAREA_SELECTOR = '[inert] textarea[data-ecto-composer-prehydration-input]';
+const LONG_CLAUDE_HANDOFF = [
+  '请逐条反驳正方论证。', '', '| 论点 | 证据 |', '| --- | --- |',
+  ...Array.from({ length: 150 }, (_, index) => `| 论点 ${index + 1} | 一段包含数字和上下文的长证据，用于验证跨模型交接后的正文。 |`),
+].join('\n');
 
 type InputStrategyName = 'default' | 'prosemirror-paste' | 'quill-angular';
 type SendStrategy = 'click' | 'enter';
@@ -5285,6 +5289,168 @@ describe('injected engine input hardening', () => {
     expect(errorDone(env)?.payload).toContain('composer changed');
   });
 
+  it('sends the exact long Claude prompt from the replacement ProseMirror editor', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    const { editorHost, button } = mountClaudePasteComposer(env);
+    const original = env.input;
+    const replacement = new FakeElement(env.document, 'div');
+    configureClaudeEditor(replacement);
+    original.onDispatch = (event) => {
+      if (event.type !== 'paste') return;
+      const text = (event as unknown as FakeClipboardEvent).clipboardData!.getData('text/plain');
+      original.setVisibleText('intermediate text from the detached editor');
+      original.isConnected = false;
+      editorHost.replaceChildren();
+      replacement.setVisibleText(text);
+      editorHost.appendChild(replacement);
+    };
+    let submitted = '';
+    button.onClick = () => {
+      submitted = replacement.textContent;
+      replacement.setVisibleText('');
+    };
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+    send(handler, LONG_CLAUDE_HANDOFF, 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
+
+    expect(submitted).toBe(LONG_CLAUDE_HANDOFF);
+    expect(button.clickCount).toBe(1);
+    expect(original.events).toEqual(['paste']);
+    expect(replacement.events).toEqual([]);
+    expect(errorDone(env)).toBeUndefined();
+  });
+
+  it.each(['async', 'async with remount', 'sync without cancellation'] as const)('clicks Claude Send once after an attachment conversion (%s)', async (conversion) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    const { fieldset, editorHost, button } = mountClaudePasteComposer(env);
+    const original = env.input;
+    const foreignButton = new FakeElement(env.document, 'button');
+    foreignButton.setAttribute('data-testid', 'send-button');
+    env.document.body.appendChild(foreignButton);
+    const chip = claudePastedChip(env);
+    const remount = conversion === 'async with remount';
+    const replacement = remount ? new FakeElement(env.document, 'div') : original;
+    configureClaudeEditor(replacement);
+    button.disabled = true;
+    original.dispatchReturn = conversion === 'sync without cancellation';
+    let pasted = '';
+    original.onDispatch = (event) => {
+      if (event.type !== 'paste') return;
+      pasted = (event as unknown as FakeClipboardEvent).clipboardData!.getData('text/plain');
+      original.setVisibleText('preparing pasted content');
+      const attach = () => {
+        if (remount) {
+          original.isConnected = false;
+          editorHost.replaceChildren();
+          editorHost.appendChild(replacement);
+        }
+        replacement.setVisibleText('');
+        fieldset.appendChild(chip);
+      };
+      if (conversion === 'sync without cancellation') attach();
+      else setTimeout(attach, 150);
+    };
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+    send(handler, LONG_CLAUDE_HANDOFF, 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    expect(button.clickCount).toBe(0);
+    expect(errorDone(env)).toBeUndefined();
+    button.disabled = false;
+    await vi.advanceTimersByTimeAsync(SELECTOR_RETRY_INTERVAL_MS + SEND_RETRY_DELAY_MS + SEND_FINAL_VERIFY_DELAY_MS);
+
+    expect(button.clickCount).toBe(1);
+    expect(foreignButton.clickCount).toBe(0);
+    expect(pasted).toBe(LONG_CLAUDE_HANDOFF);
+    expect(fieldset.contains(chip)).toBe(true);
+    expect(original.events).toEqual(['paste']);
+    expect(replacement.textContent).toBe('');
+    if (remount) expect(replacement.events).toEqual([]);
+    expect(errorDone(env)).toBeUndefined();
+  });
+
+  it('restores the prompt once when an unhandled Claude paste leaves an empty replacement editor', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    const { editorHost, button } = mountClaudePasteComposer(env);
+    const original = env.input;
+    const replacement = new FakeElement(env.document, 'div');
+    configureClaudeEditor(replacement);
+    original.onDispatch = (event) => {
+      if (event.type !== 'paste') return;
+      original.isConnected = false;
+      editorHost.replaceChildren();
+      editorHost.appendChild(replacement);
+    };
+    env.document.execCommandResult = true;
+    env.document.execCommandMutates = true;
+    const insert = vi.spyOn(env.document, 'execCommand');
+    let submitted = '';
+    button.onClick = () => {
+      submitted = replacement.textContent;
+      replacement.setVisibleText('');
+    };
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+    send(handler, LONG_CLAUDE_HANDOFF, 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
+
+    expect(submitted).toBe(LONG_CLAUDE_HANDOFF);
+    expect(insert).toHaveBeenCalledExactlyOnceWith('insertText', false, LONG_CLAUDE_HANDOFF);
+    expect(original.events).toEqual(['paste']);
+    expect(replacement.events).toEqual(['input']);
+    expect(button.clickCount).toBe(1);
+    expect(errorDone(env)).toBeUndefined();
+  });
+
+  it.each(['existing attachment', 'other composer', 'changed conversation', 'restored draft'] as const)(
+    'does not activate Claude Send after a long paste with a %s', async (change) => {
+      vi.useFakeTimers();
+      const env = createEnv({ inputKind: 'contenteditable' });
+      const { fieldset, editorHost, button } = mountClaudePasteComposer(env);
+      const original = env.input;
+      const chip = claudePastedChip(env);
+      const other = new FakeElement(env.document, 'fieldset');
+      const otherInput = new FakeElement(env.document, 'div');
+      configureClaudeEditor(otherInput);
+      other.appendChild(otherInput);
+      env.document.body.appendChild(other);
+      if (change === 'existing attachment') fieldset.appendChild(chip);
+      original.dispatchReturn = false;
+      original.onDispatch = (event) => {
+        if (event.type !== 'paste') return;
+        if (change === 'other composer') {
+          original.isConnected = false;
+          editorHost.replaceChildren();
+          other.appendChild(chip);
+        } else if (change === 'changed conversation') {
+          original.setVisibleText(LONG_CLAUDE_HANDOFF);
+          location.href = 'https://claude.ai/chat/other';
+        } else if (change === 'restored draft') {
+          original.setVisibleText('user draft');
+          fieldset.appendChild(chip);
+        }
+      };
+      const handler = await installEngine(env);
+      dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+      send(handler, LONG_CLAUDE_HANDOFF, 'claude');
+      await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + INPUT_SELECTOR_TIMEOUT_MS);
+
+      expect(button.clickCount).toBe(0);
+      expect(original.events).toEqual(['paste']);
+      expect(otherInput.events).toEqual([]);
+      if (change === 'restored draft') expect(original.textContent).toBe('user draft');
+      expect(errorDone(env)?.payload).toContain('composer changed');
+    },
+  );
+
   it('keeps drafts restored between selecting the input and starting injection', async () => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'textarea' });
@@ -5965,6 +6131,35 @@ function mountProseMirrorComposer(env: FakeDomEnv): void {
     form.appendChild(env.sendButton);
   }
   env.document.body.appendChild(form);
+}
+
+function configureClaudeEditor(editor: FakeElement): void {
+  editor.setAttribute('data-testid', 'chat-input');
+  editor.setAttribute('class', 'ProseMirror');
+  editor.setAttribute('contenteditable', 'true');
+}
+
+function mountClaudePasteComposer(env: FakeDomEnv) {
+  configureClaudeEditor(env.input);
+  const fieldset = new FakeElement(env.document, 'fieldset');
+  const editorHost = new FakeElement(env.document, 'div');
+  editorHost.appendChild(env.input);
+  fieldset.appendChild(editorHost);
+  const button = env.sendButton!;
+  button.setAttribute('aria-label', 'Send message');
+  button.setAttribute('data-testid', 'send-button');
+  fieldset.appendChild(button);
+  env.document.body.appendChild(fieldset);
+  return { fieldset, editorHost, button };
+}
+
+function claudePastedChip(env: FakeDomEnv): FakeElement {
+  const chip = new FakeElement(env.document, 'div');
+  chip.setAttribute('data-testid', 'file-thumbnail');
+  const preview = new FakeElement(env.document, 'button');
+  preview.setAttribute('aria-label', 'Pasted Text, pasted, 154 lines');
+  chip.appendChild(preview);
+  return chip;
 }
 
 function appendChatWorkExchange(
