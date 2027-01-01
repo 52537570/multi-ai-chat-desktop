@@ -135,6 +135,10 @@ describe('M4b UI helpers', () => {
       portable: true,
       snapshotRedactionTier: 'hashes',
     });
+    expect(mergeSettings(normalized, { language: 'zh-CN', responseLanguage: 'zh-CN' })).toMatchObject({
+      language: 'zh-CN',
+      responseLanguage: 'zh-CN',
+    });
 
     expect(normalizeSettings({}).theme).toBe('light');
     expect(normalizeSettings({ theme: 'system' }).theme).toBe('light');

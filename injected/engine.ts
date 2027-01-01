@@ -659,16 +659,29 @@ class InactiveSendOperationError extends Error {
       !input.closest('[data-cds="UserMessage"], [data-testid="assistant-message"]');
   }
 
+  function claudeComposers(root: ParentNode, selectors: string[]): Element[] {
+    const matches = selectors.flatMap((selector) => Array.from(root.querySelectorAll(selector)));
+    return [...new Set(matches)].filter(isClaudeComposer);
+  }
+
   function querySendInput(activeAdapter: AdapterConfig): Element | null {
     const draft = claudeComposerDraft;
     if (!draft) return queryInput(activeAdapter);
     if (adapter !== activeAdapter || location.href !== draft.href) return null;
-    if (!draft.scope) return queryInput(activeAdapter) === draft.input ? draft.input : null;
-    if (!elementIsInDocument(draft.scope)) return null;
-    const inputs = Array.from(draft.scope.querySelectorAll(activeAdapter.inputSelectors.join(', '))).filter(isClaudeComposer);
+    const root = draft.scope && elementIsInDocument(draft.scope) ? draft.scope : document;
+    const inputs = claudeComposers(root, activeAdapter.inputSelectors);
     if (inputs.length !== 1) return null;
     const [live] = inputs;
-    return live === draft.input || !elementIsInDocument(draft.input) ? live : null;
+    if (live !== draft.input) {
+      const oldInputConnected = elementIsInDocument(draft.input);
+      const contentMatches = claudeComposerTextMatches(live, pendingPromptText);
+      if (oldInputConnected && !contentMatches) return null;
+      draft.input = live;
+      if (!draft.scope || !elementIsInDocument(draft.scope)) {
+        draft.scope = live.closest('fieldset, form, [data-testid*="composer"]');
+      }
+    }
+    return live;
   }
 
   function claudeAttachments(scope: Element | null): Element[] {
@@ -689,7 +702,9 @@ class InactiveSendOperationError extends Error {
         return !getInputText(input).trim() && isClaudePastedAttachment(draft.pastedAttachment);
       }
     }
-    return composerTextMatches(input, pendingPromptText);
+    return activeAdapter.provider === 'claude' && activeAdapter.adapterVersion === 7 && activeAdapter.inputStrategy === 'prosemirror-paste'
+      ? claudeComposerTextMatches(input, pendingPromptText)
+      : composerTextMatches(input, pendingPromptText);
   }
 
   function requiresClaudeSendButton(input: Element): boolean {
@@ -698,7 +713,7 @@ class InactiveSendOperationError extends Error {
   }
 
   function acceptClaudePaste(input: Element, draft: ClaudeComposerDraft, handled: boolean): boolean {
-    if (sameClaudeAttachments(draft) && composerTextMatches(input, pendingPromptText)) return true;
+    if (sameClaudeAttachments(draft) && claudeComposerTextMatches(input, pendingPromptText)) return true;
     if (!handled || getInputText(input).trim()) return false;
     const added = claudeAttachments(draft.scope).filter((chip) => !draft.attachments.includes(chip));
     if (added.length !== 1 || !sameClaudeAttachments(draft, added[0]) || !isClaudePastedAttachment(added[0])) return false;
@@ -1412,7 +1427,14 @@ class InactiveSendOperationError extends Error {
   // replace text that appeared after this operation chose the editor.
   function assertDraftUnchanged(editor: Element, before: string, text: string) {
     const after = getInputText(editor);
-    if (after !== before && after.trim() && !composerTextMatches(editor, text)) {
+    if (adapter?.provider === 'claude' && claudeComposerDraft) {
+      const live = querySendInput(adapter);
+      if (live && live !== editor && claudeComposerTextMatches(live, text)) return;
+    }
+    const textMatches = adapter?.provider === 'claude' && adapter.adapterVersion === 7 && adapter.inputStrategy === 'prosemirror-paste'
+      ? claudeComposerTextMatches(editor, text)
+      : composerTextMatches(editor, text);
+    if (after !== before && after.trim() && !textMatches) {
       throw new InputInjectionError('composer changed during injection');
     }
   }
@@ -1467,8 +1489,16 @@ class InactiveSendOperationError extends Error {
     const activeAdapter = adapter;
     const assertTarget = () => {
       assertCanMutate();
-      if (draft && (!activeAdapter || querySendInput(activeAdapter) !== editor || !sameClaudeAttachments(draft))) {
-        throw new InputInjectionError('composer changed during injection');
+      if (draft && activeAdapter) {
+        const current = querySendInput(activeAdapter);
+        if (!current || !sameClaudeAttachments(draft)) throw new InputInjectionError('composer changed during injection');
+        if (current !== editor) {
+          const currentText = getInputText(current);
+          if (!claudeComposerTextMatches(current, text) && (elementIsInDocument(editor) || currentText.trim())) {
+            throw new InputInjectionError('composer changed during injection');
+          }
+          editor = current as HTMLElement;
+        }
       }
     };
     let before = focusForInjection(editor, text, assertTarget);
@@ -2472,6 +2502,19 @@ class InactiveSendOperationError extends Error {
       .replace(/\n+/g, '\n')
       .replace(/^\n|\n$/g, '');
     return rich(actual) === rich(normalize(expected));
+  }
+
+  function claudeComposerTextMatches(input: Element, expected: string): boolean {
+    if (composerTextMatches(input, expected)) return true;
+    const normalize = (value: string) => value
+      .normalize('NFKC')
+      .replace(/\r\n?/g, '\n')
+      .replace(/\u00a0/g, ' ')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n+/g, '\n')
+      .trim();
+    return normalize(getInputText(input)) === normalize(expected);
   }
 
   function compactVisibleText(value: string): string {

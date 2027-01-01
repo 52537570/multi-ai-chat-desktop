@@ -1,4 +1,5 @@
 import { AI_PROVIDERS, brainstormPhaseForRound, PROMPTS } from '../../../shared/constants';
+import { toSimplifiedChinese } from '../../../shared/simplifyChinese';
 import type { AIProvider } from '../../../shared/types';
 import type { I18nKey } from '../../i18n/keys';
 import type { Locale } from '../../i18n/resolve';
@@ -102,6 +103,23 @@ function historyArg(args: PromptBuilderArg[], index: number): { name: string; ro
   return value as { name: string; round: number; text: string }[];
 }
 
+function localizedPrompt(
+  args: PromptBuilderArg[],
+  context: PromptBuilderContext,
+  build: (args: PromptBuilderArg[]) => string,
+): string {
+  if (uiLocale(context) !== 'zh-CN') return build(args);
+  const markers = args.map((value, index) =>
+    typeof value === 'string' ? String.fromCharCode(0xe000) + index + String.fromCharCode(0xe001) : undefined,
+  );
+  const markedArgs = args.map((value, index) => markers[index] ?? value);
+  let prompt = toSimplifiedChinese(build(markedArgs));
+  markers.forEach((marker, index) => {
+    if (marker) prompt = prompt.split(marker).join(String(args[index]));
+  });
+  return prompt;
+}
+
 export const promptBuilders: Record<string, PromptBuilder> = {
   'brainstorm.buildPrompt': (args, context) =>
     PROMPTS.brainstorm.buildPrompt(
@@ -124,10 +142,10 @@ export const promptBuilders: Record<string, PromptBuilder> = {
   },
   'free.input': (args) => arg(args, 0),
   'status.free.targets': (_args, context) => translate('workflowStatus.freeTargets', context, { providers: targetNames(context) }),
-  'debate.pro': (args) => PROMPTS.debate.pro(arg(args, 0)),
-  'debate.con': (args) => PROMPTS.debate.con(arg(args, 0), arg(args, 1)),
-  'debate.judge': (args) => PROMPTS.debate.judge(arg(args, 0), arg(args, 1), arg(args, 2)),
-  'debate.summary': (args) => PROMPTS.debate.summary(arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3)),
+  'debate.pro': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.debate.pro(arg(values, 0))),
+  'debate.con': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.debate.con(arg(values, 0), arg(values, 1))),
+  'debate.judge': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.debate.judge(arg(values, 0), arg(values, 1), arg(values, 2))),
+  'debate.summary': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.debate.summary(arg(values, 0), arg(values, 1), arg(values, 2), arg(values, 3))),
   'label.debate.pro': (_args, context) => roleLabel('workflowRole.debate.pro', context),
   'label.debate.con': (_args, context) => roleLabel('workflowRole.debate.con', context),
   'label.debate.judge': (_args, context) => roleLabel('workflowRole.debate.judge', context),
@@ -136,11 +154,11 @@ export const promptBuilders: Record<string, PromptBuilder> = {
   'status.debate.con': (_args, context) => providerStepStatus('⚔️', 'workflowRole.debate.con', context),
   'status.debate.judge': (_args, context) => providerStepStatus('⚔️', 'workflowRole.debate.judge', context),
   'status.debate.summary': (_args, context) => providerStepStatus('⚔️', 'workflowRole.debate.summary', context),
-  'consult.first': (args) => PROMPTS.consult.first(arg(args, 0)),
-  'consult.second': (args) => PROMPTS.consult.second(arg(args, 0)),
-  'consult.reviewer': (args) => PROMPTS.consult.reviewer(arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3), arg(args, 4)),
-  'consult.summary': (args) =>
-    PROMPTS.consult.summary(arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3), arg(args, 4), arg(args, 5), arg(args, 6)),
+  'consult.first': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.consult.first(arg(values, 0))),
+  'consult.second': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.consult.second(arg(values, 0))),
+  'consult.reviewer': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.consult.reviewer(arg(values, 0), arg(values, 1), arg(values, 2), arg(values, 3), arg(values, 4))),
+  'consult.summary': (args, context) => localizedPrompt(args, context, (values) =>
+    PROMPTS.consult.summary(arg(values, 0), arg(values, 1), arg(values, 2), arg(values, 3), arg(values, 4), arg(values, 5), arg(values, 6))),
   'label.consult.first': (_args, context) => roleLabel('workflowRole.consult.first', context),
   'label.consult.second': (_args, context) => roleLabel('workflowRole.consult.second', context),
   'label.consult.reviewer': (_args, context) => roleLabel('workflowRole.consult.reviewer', context),
@@ -151,14 +169,14 @@ export const promptBuilders: Record<string, PromptBuilder> = {
     }),
   'status.consult.reviewer': (_args, context) => providerStepStatus('🔍', 'workflowRole.consult.reviewer', context),
   'status.consult.summary': (_args, context) => providerStepStatus('🔍', 'workflowRole.consult.summary', context),
-  'coding.plannerSpec': (args) => PROMPTS.coding.plannerSpec(arg(args, 0)),
-  'coding.reviewerSpec': (args) => PROMPTS.coding.reviewerSpec(arg(args, 0), arg(args, 1), arg(args, 2)),
-  'coding.coderV1': (args) => PROMPTS.coding.coderV1(arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3), arg(args, 4)),
-  'coding.reviewerCode': (args) => PROMPTS.coding.reviewerCode(arg(args, 0), arg(args, 1), arg(args, 2)),
-  'coding.testerCases': (args) => PROMPTS.coding.testerCases(arg(args, 0), arg(args, 1), arg(args, 2)),
-  'coding.coderV2': (args) => PROMPTS.coding.coderV2(arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3), arg(args, 4), arg(args, 5)),
-  'coding.plannerAcceptance': (args) => PROMPTS.coding.plannerAcceptance(arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3)),
-  'coding.coderFinal': (args) => PROMPTS.coding.coderFinal(arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3)),
+  'coding.plannerSpec': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.coding.plannerSpec(arg(values, 0))),
+  'coding.reviewerSpec': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.coding.reviewerSpec(arg(values, 0), arg(values, 1), arg(values, 2))),
+  'coding.coderV1': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.coding.coderV1(arg(values, 0), arg(values, 1), arg(values, 2), arg(values, 3), arg(values, 4))),
+  'coding.reviewerCode': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.coding.reviewerCode(arg(values, 0), arg(values, 1), arg(values, 2))),
+  'coding.testerCases': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.coding.testerCases(arg(values, 0), arg(values, 1), arg(values, 2))),
+  'coding.coderV2': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.coding.coderV2(arg(values, 0), arg(values, 1), arg(values, 2), arg(values, 3), arg(values, 4), arg(values, 5))),
+  'coding.plannerAcceptance': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.coding.plannerAcceptance(arg(values, 0), arg(values, 1), arg(values, 2), arg(values, 3))),
+  'coding.coderFinal': (args, context) => localizedPrompt(args, context, (values) => PROMPTS.coding.coderFinal(arg(values, 0), arg(values, 1), arg(values, 2), arg(values, 3))),
   'label.coding.plannerSpec': (_args, context) => roleLabel('workflowRole.coding.plannerSpec', context),
   'label.coding.reviewerSpec': (_args, context) => roleLabel('workflowRole.coding.reviewerSpec', context),
   'label.coding.coderV1': (_args, context) => roleLabel('workflowRole.coding.coderV1', context),
@@ -175,8 +193,8 @@ export const promptBuilders: Record<string, PromptBuilder> = {
   'status.coding.coderV2': (_args, context) => numberedProviderStepStatus(6, 'workflowRole.coding.coderV2', context),
   'status.coding.plannerAcceptance': (_args, context) => numberedProviderStepStatus(7, 'workflowRole.coding.plannerAcceptance', context),
   'status.coding.coderFinal': (_args, context) => numberedProviderStepStatus(8, 'workflowRole.coding.coderFinal', context),
-  'roundtable.buildPrompt': (args) =>
-    PROMPTS.roundtable.buildPrompt(arg(args, 0), numberArg(args, 1), arg(args, 2), historyArg(args, 3)),
+  'roundtable.buildPrompt': (args, context) => localizedPrompt(args, context, (values) =>
+    PROMPTS.roundtable.buildPrompt(arg(values, 0), numberArg(values, 1), arg(values, 2), historyArg(values, 3))),
   'label.roundtable.round': (args, context) =>
     translate('workflowRole.roundtable.round', context, { round: numberArg(args, 0) }),
   'status.roundtable.speaker': (args, context) => {

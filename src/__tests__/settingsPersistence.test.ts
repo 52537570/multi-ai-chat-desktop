@@ -118,6 +118,19 @@ describe('settings persistence', () => {
     expect(store.set.mock.calls[1][0]).toMatchObject({ language: 'ja', responseLanguage: 'de', fontSize: 20 });
   });
 
+  it('persists simplified Chinese for both interface and response language', async () => {
+    const initial = defaultSettings();
+    const store = storeWith(initial);
+    const persistence = createSettingsPersistence(store);
+    persistence.replaceCurrent(initial);
+
+    await persistence.update({ language: 'zh-CN', responseLanguage: 'zh-CN' });
+
+    expect(store.set).toHaveBeenCalledWith(expect.objectContaining({ language: 'zh-CN', responseLanguage: 'zh-CN' }));
+    expect(persistence.current()).toMatchObject({ language: 'zh-CN', responseLanguage: 'zh-CN' });
+    expect(await persistence.load()).toMatchObject({ language: 'zh-CN', responseLanguage: 'zh-CN' });
+  });
+
   it('waits for a pending write before loading settings again', async () => {
     const initial = defaultSettings();
     const store = storeWith(initial);

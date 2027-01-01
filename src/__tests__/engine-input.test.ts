@@ -5323,6 +5323,38 @@ describe('injected engine input hardening', () => {
     expect(errorDone(env)).toBeUndefined();
   });
 
+  it('accepts a Claude ProseMirror rebuild that normalizes long-text line breaks', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    const { editorHost, button } = mountClaudePasteComposer(env);
+    const original = env.input;
+    const replacement = new FakeElement(env.document, 'div');
+    configureClaudeEditor(replacement);
+    let submitted = '';
+    original.onDispatch = (event) => {
+      if (event.type !== 'paste') return;
+      original.isConnected = false;
+      editorHost.replaceChildren();
+      replacement.setVisibleText(LONG_CLAUDE_HANDOFF.split('\n\n').join('\n'));
+      editorHost.appendChild(replacement);
+    };
+    button.onClick = () => {
+      submitted = replacement.textContent;
+      replacement.setVisibleText('');
+    };
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, { ...claudeAdapterSeed, provider: 'claude', inputStrategy: 'prosemirror-paste', sendStrategy: 'click' });
+
+    send(handler, LONG_CLAUDE_HANDOFF, 'claude');
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS + SEND_RETRY_DELAY_MS);
+
+    expect(submitted).toBe(LONG_CLAUDE_HANDOFF.split('\n\n').join('\n'));
+    expect(button.clickCount).toBe(1);
+    expect(original.events).toEqual(['paste']);
+    expect(replacement.events).toEqual([]);
+    expect(errorDone(env)).toBeUndefined();
+  });
+
   it.each(['async', 'async with remount', 'sync without cancellation'] as const)('clicks Claude Send once after an attachment conversion (%s)', async (conversion) => {
     vi.useFakeTimers();
     const env = createEnv({ inputKind: 'contenteditable' });

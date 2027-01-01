@@ -22,6 +22,7 @@ import {
   freeGraph,
   preflightGraph,
   roundtableGraph,
+  promptBuilders,
   validateGraph,
   type StepNode,
   type WorkflowGraph,
@@ -107,6 +108,33 @@ describe('workflow graph foundation', () => {
     vi.clearAllTimers();
     await Promise.resolve();
     vi.useRealTimers();
+  });
+
+  it('renders serial workflow templates in simplified Chinese without converting user content', () => {
+    const question = '請保留這段使用者原文';
+    const prompt = promptBuilders['debate.con'](
+      [question, '正方觀點：保留原文'],
+      { graph: debateGraph, locale: 'zh-CN' },
+    );
+
+    expect(prompt).toContain('请从反方的角度');
+    expect(prompt).not.toContain('請從反方的角度');
+    expect(prompt).toContain(question);
+    expect(prompt).toContain('正方觀點：保留原文');
+  });
+
+  it('localizes consultation, coding, and roundtable templates for zh-CN', () => {
+    const context = { graph: debateGraph, locale: 'zh-CN' as const };
+    const prompts = [
+      promptBuilders['consult.reviewer'](['问题', '甲的回答', '甲', '乙的回答', '乙'], context),
+      promptBuilders['coding.plannerSpec'](['需求'], context),
+      promptBuilders['roundtable.buildPrompt'](['议题', 1, '席位一', []], context),
+    ];
+
+    expect(prompts[0]).toContain('请检查两人说的对不对');
+    expect(prompts[1]).toContain('请针对以下需求');
+    expect(prompts[2]).toContain('这是一场五轮辩证');
+    expect(prompts.join('')).not.toMatch(/[請觀辯實審測規總]/);
   });
 
   it('executes debateGraph with the existing debate observable order and prompt threading', async () => {
