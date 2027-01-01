@@ -3,6 +3,9 @@ import chatgpt from '../../adapters/chatgpt.json';
 import claude from '../../adapters/claude.json';
 import gemini from '../../adapters/gemini.json';
 import grok from '../../adapters/grok.json';
+import yuanbao from '../../adapters/yuanbao.json';
+import qwen from '../../adapters/qwen.json';
+import doubao from '../../adapters/doubao.json';
 import {
   AI_PROVIDERS,
   CHAT_MODES,
@@ -18,7 +21,7 @@ import {
 describe('M0 shared constants and adapter seeds', () => {
   it('exports bridge and navigation constants from SPEC sections 6.3 and 7.3', () => {
     expect(AI_PROVIDERS.gemini.url).toBe('https://gemini.google.com');
-    expect(DOCK_SLOT_PROVIDERS).toEqual(['chatgpt', 'claude', 'gemini', 'grok']);
+    expect(DOCK_SLOT_PROVIDERS).toEqual(['chatgpt', 'claude', 'gemini', 'grok', 'meta', 'yuanbao', 'qwen', 'doubao']);
     expect(DEFAULT_FREE_TARGET_PROVIDERS).toEqual(['chatgpt', 'claude', 'gemini', 'grok']);
     expect(PULL_MAX_DECODED_BYTES).toBe(1_048_576);
     expect(OUTBOX_MAX_BYTES).toBe(10_485_760);
@@ -69,6 +72,19 @@ describe('M0 shared constants and adapter seeds', () => {
     expect(grok.inputStrategy).toBe('prosemirror-paste');
     expect(grok.timing.doneDelayMs).toBe(8000);
     expect(grok.timing.chunkDebounceMs).toBe(600);
+
+    for (const adapter of [yuanbao, qwen, doubao]) {
+      expect(adapter.schemaVersion).toBe(1);
+      expect(adapter.adapterVersion).toBe(1);
+      expect(adapter.inputSelectors).toContain('textarea');
+      expect(adapter.inputSelectors).toContain('[contenteditable="true"]');
+      expect(adapter.responseSelectors.length).toBeGreaterThan(1);
+      expect(adapter.thinkingDetectors.length).toBeGreaterThan(1);
+      expect(adapter.thinkingDetectors).toEqual(expect.arrayContaining(adapter.stopButtonSelectors));
+    }
+    expect(AI_PROVIDERS.yuanbao.name).toBe('腾讯元宝');
+    expect(AI_PROVIDERS.qwen.name).toBe('通义千问');
+    expect(AI_PROVIDERS.doubao.name).toBe('豆包');
   });
 
 });

@@ -14,8 +14,8 @@ export const DEFAULT_SLOT_ASSIGNMENT: SlotAssignment = {
 
 export function isProviderPermutation(providers: AIProvider[]): boolean {
   return (
-    providers.length === DOCK_SLOT_PROVIDERS.length &&
-    new Set(providers).size === DOCK_SLOT_PROVIDERS.length &&
+    providers.length === SLOT_IDS.length &&
+    new Set(providers).size === SLOT_IDS.length &&
     providers.every((provider) => (DOCK_SLOT_PROVIDERS as readonly AIProvider[]).includes(provider))
   );
 }

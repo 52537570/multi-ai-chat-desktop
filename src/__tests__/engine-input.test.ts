@@ -3,6 +3,9 @@ import chatgptAdapterSeed from '../../adapters/chatgpt.json';
 import claudeAdapterSeed from '../../adapters/claude.json';
 import geminiAdapterSeed from '../../adapters/gemini.json';
 import grokAdapterSeed from '../../adapters/grok.json';
+import yuanbaoAdapterSeed from '../../adapters/yuanbao.json';
+import qwenAdapterSeed from '../../adapters/qwen.json';
+import doubaoAdapterSeed from '../../adapters/doubao.json';
 import type { AIProvider, BridgeMessage } from '../../shared/types';
 
 const PRE_SEND_DELAY_MS = 800;
@@ -111,6 +114,96 @@ describe('injected engine input hardening', () => {
     vi.restoreAllMocks();
     vi.clearAllMocks();
     vi.resetModules();
+  });
+
+  it.each([
+    ['yuanbao', yuanbaoAdapterSeed],
+    ['qwen', qwenAdapterSeed],
+    ['doubao', doubaoAdapterSeed],
+  ] as const)('fills a %s composer through the native default strategy', async (provider, seed) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    env.input.setAttribute('contenteditable', 'true');
+    env.document.execCommandResult = true;
+    env.document.execCommandMutates = true;
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider,
+      adapterVersion: seed.adapterVersion,
+      inputSelectors: seed.inputSelectors,
+      sendButtonSelectors: seed.sendButtonSelectors,
+      responseSelectors: seed.responseSelectors,
+      loginDetectors: seed.loginDetectors,
+      loggedOutDetectors: seed.loggedOutDetectors,
+      thinkingDetectors: seed.thinkingDetectors,
+      stopButtonSelectors: seed.stopButtonSelectors,
+      inputStrategy: seed.inputStrategy as InputStrategyName,
+      sendStrategy: seed.sendStrategy as SendStrategy,
+    });
+
+    fill(handler, '国产 Provider ' + provider + ' 长文注入测试', provider);
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+
+    expect(env.input.textContent).toContain('国产 Provider ' + provider);
+    expect(env.titleEmits.map(({ payload }) => fillPhase(payload)).filter(Boolean)).toEqual(['start', 'done']);
+    expect(errorDone(env)).toBeUndefined();
+  });
+
+  it.each([
+    ['yuanbao', yuanbaoAdapterSeed],
+    ['qwen', qwenAdapterSeed],
+    ['doubao', doubaoAdapterSeed],
+  ] as const)('captures a %s assistant response through the first fallback selector', async (provider, seed) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider,
+      adapterVersion: seed.adapterVersion,
+      responseSelectors: seed.responseSelectors,
+      timing: { doneDelayMs: 10, chunkDebounceMs: 0, statusIntervalMs: 10_000, backupPollMs: 10 },
+    });
+
+    send(handler, '回复测试', provider);
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+    const response = new FakeElement(env.document, 'div', `${provider} 回复成功`);
+    env.detectorElements.set(seed.responseSelectors[0], [response]);
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(env.emitted).toContainEqual({
+      v: 1,
+      action: 'RESPONSE_DONE',
+      provider,
+      payload: `${provider} 回复成功`,
+    });
+  });
+
+  it.each([
+    ['yuanbao', yuanbaoAdapterSeed],
+    ['qwen', qwenAdapterSeed],
+    ['doubao', doubaoAdapterSeed],
+  ] as const)('keeps a 10000-character %s contenteditable draft intact', async (provider, seed) => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'contenteditable' });
+    env.input.setAttribute('contenteditable', 'true');
+    env.document.execCommandResult = true;
+    env.document.execCommandMutates = true;
+    const handler = await installEngine(env);
+    dispatchAdapter(handler, {
+      provider,
+      adapterVersion: seed.adapterVersion,
+      inputSelectors: seed.inputSelectors,
+      inputStrategy: seed.inputStrategy as InputStrategyName,
+    });
+    const paragraph = '这一段用于验证国产网页端输入框不会截断正文。**加粗**、[链接](https://example.com) 和表格行也应完整保留。\n';
+    const draft = '## ' + provider + ' 长文\n\n' + paragraph.repeat(220);
+
+    fill(handler, draft, provider);
+    await vi.advanceTimersByTimeAsync(PRE_SEND_DELAY_MS);
+
+    expect(draft.length).toBeGreaterThan(10_000);
+    expect(env.input.textContent).toBe(draft);
+    expect(errorDone(env)).toBeUndefined();
   });
 
   it('accepts a host-authorized downgrade and ignores stale adapter pushes', async () => {
@@ -6808,8 +6901,8 @@ function send(handler: (message: BridgeMessage) => void, text: string, provider:
   handler({ v: 1, action: 'SEND_MESSAGE', provider, payload: { text } });
 }
 
-function fill(handler: (message: BridgeMessage) => void, text: string) {
-  handler({ v: 1, action: 'FILL_DRAFT', provider: 'grok', payload: { text } });
+function fill(handler: (message: BridgeMessage) => void, text: string, provider: AIProvider = 'grok') {
+  handler({ v: 1, action: 'FILL_DRAFT', provider, payload: { text } });
 }
 
 function errorDone(env: FakeDomEnv): BridgeMessage | undefined {

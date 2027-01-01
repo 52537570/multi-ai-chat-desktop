@@ -1,0 +1,24 @@
+{
+  "$schema": "./schema.json",
+  "schemaVersion": 1,
+  "adapterVersion": 1,
+  "provider": "yuanbao",
+  "displayName": "腾讯元宝",
+  "urls": {
+    "app": "https://yuanbao.tencent.com/chat/",
+    "login": "https://yuanbao.tencent.com/chat/",
+    "match": ["yuanbao.tencent.com/*"],
+    "ssoMatch": ["qq.com/*", "weixin.qq.com/*", "open.weixin.qq.com/*"]
+  },
+  "inputSelectors": ["textarea[placeholder]", "textarea", "[contenteditable=\"true\"][role=\"textbox\"]", "[contenteditable=\"true\"]", ".ProseMirror[contenteditable=\"true\"]"],
+  "sendButtonSelectors": ["button[aria-label=\"发送\"]", "button[aria-label=\"Send\"]", "button[data-testid=\"send-button\"]", "button[type=\"submit\"]"],
+  "responseSelectors": ["[data-testid=\"assistant-message\"]", "[data-role=\"assistant\"]", "[class*=\"assistant\"] [class*=\"message\"]", "div[class*=\"message-item\"]:not([class*=\"user\"])"],
+  "loginDetectors": ["textarea", "[contenteditable=\"true\"]", "button[aria-label=\"发送\"]"],
+  "loggedOutDetectors": ["button[aria-label*=\"登录\"]", "button[aria-label*=\"注册\"]", "a[href*=\"login\"]", "button[data-testid*=\"login\"]"],
+  "thinkingDetectors": ["button[aria-label=\"停止生成\"]", "button[aria-label=\"停止\"]", "[data-is-streaming=\"true\"]", "[class*=\"loading\"]"],
+  "stopButtonSelectors": ["button[aria-label=\"停止生成\"]", "button[aria-label=\"停止\"]"],
+  "inputStrategy": "default",
+  "sendStrategy": "click",
+  "timing": { "doneDelayMs": 5000, "chunkDebounceMs": 700, "statusIntervalMs": 10000, "backupPollMs": 3000 }
+}
+

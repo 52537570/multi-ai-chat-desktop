@@ -225,7 +225,7 @@ export const zhCN: Record<I18nKey, string> = {
   'settings.close': '关闭',
   'settings.general': '一般',
   'settings.providers': '启用的 AI',
-  'settings.providersDescription': '四家启用、一家备用，切换保留登录。',
+  'settings.providersDescription': '默认保留四个协作席位，腾讯元宝、通义千问和豆包按需开启，切换会保留登录状态。',
   'settings.providersDefault': '预设备用',
   'settings.providersSelect': '备用 AI',
   'settings.providerActive': '已启用',

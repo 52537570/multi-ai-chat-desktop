@@ -16,6 +16,9 @@ const AVATAR_URLS: Record<AIProvider, string> = {
   gemini: geminiAvatarUrl,
   grok: grokAvatarUrl,
   meta: metaAvatarUrl,
+  yuanbao: metaAvatarUrl,
+  qwen: metaAvatarUrl,
+  doubao: metaAvatarUrl,
 };
 
 interface ProviderAccent {
@@ -31,6 +34,9 @@ const PROVIDER_ACCENTS: Record<AIProvider, ProviderAccent> = {
   gemini: { solid: '#a78bfa', shadow: 'rgba(167, 139, 250, 0.5)' },
   grok: { solid: '#8b5cf6', shadow: 'rgba(139, 92, 246, 0.5)' },
   meta: META_ACCENT,
+  yuanbao: { solid: '#1677ff', shadow: 'rgba(22, 119, 255, 0.5)' },
+  qwen: { solid: '#6b4eff', shadow: 'rgba(107, 78, 255, 0.5)' },
+  doubao: { solid: '#2f6bff', shadow: 'rgba(47, 107, 255, 0.5)' },
 };
 
 export type AiSisterAvatarSize = 'xs' | 'sm' | 'md' | 'lg';

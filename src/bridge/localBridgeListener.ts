@@ -1,8 +1,10 @@
+/* eslint-disable no-restricted-imports -- Local Bridge is the single Tauri event boundary. */
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { AIProvider, ChatMode } from '../../shared/types';
+import { ALL_AI_PROVIDERS } from '../../shared/constants';
 
-const PROVIDERS = new Set<AIProvider>(['chatgpt', 'claude', 'gemini', 'grok']);
+const PROVIDERS = new Set<AIProvider>(ALL_AI_PROVIDERS);
 const MODES = new Set<ChatMode>(['free', 'debate', 'consult', 'coding', 'roundtable']);
 
 interface BridgeRunEvent {

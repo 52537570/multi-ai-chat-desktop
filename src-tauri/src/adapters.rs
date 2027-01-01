@@ -369,7 +369,9 @@ pub(crate) fn get_adapter(provider: &str) -> Result<Adapter, String> {
 }
 
 pub(crate) fn all_provider_states() -> Vec<String> {
-    let mut providers = vec!["chatgpt", "claude", "gemini", "grok", "meta"]
+    let mut providers = vec![
+        "chatgpt", "claude", "gemini", "grok", "meta", "yuanbao", "qwen", "doubao",
+    ]
         .into_iter()
         .map(str::to_string)
         .collect::<Vec<_>>();
@@ -399,6 +401,9 @@ fn init_adapters() {
         ("gemini", include_str!("../../adapters/gemini.json")),
         ("grok", include_str!("../../adapters/grok.json")),
         ("meta", include_str!("../../adapters/meta.json")),
+        ("yuanbao", include_str!("../../adapters/yuanbao.json")),
+        ("qwen", include_str!("../../adapters/qwen.json")),
+        ("doubao", include_str!("../../adapters/doubao.json")),
     ] {
         match serde_json::from_str::<Adapter>(text)
             .map_err(|error| error.to_string())
@@ -1191,7 +1196,10 @@ mod tests {
 
     #[test]
     fn bundled_adapters_validate() {
-        assert_eq!(adapters().len(), 5);
+        assert_eq!(adapters().len(), 8);
+        for provider in ["yuanbao", "qwen", "doubao"] {
+            assert!(adapters().contains_key(provider));
+        }
         for adapter in adapters().values() {
             validate_adapter(adapter).unwrap();
         }

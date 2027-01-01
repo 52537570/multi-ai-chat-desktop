@@ -20,7 +20,7 @@ import {
 } from '../ui/presentationCommands';
 import { mergeSettings, normalizeSettings } from '../ui/settingsModel';
 
-const providers: AIProvider[] = ['chatgpt', 'claude', 'gemini', 'grok'];
+const providers: AIProvider[] = ['chatgpt', 'claude', 'gemini', 'grok', 'yuanbao', 'qwen', 'doubao'];
 
 function state(provider: AIProvider, webview: ProviderState['webview'] = 'loaded'): ProviderState {
   return {
@@ -66,7 +66,7 @@ describe('N5 webview presentation model', () => {
   it('defaults the active four providers to side and Meta AI to standby chip presentation', () => {
     const presentation = defaultPresentation();
 
-    expect(presentation).toEqual({ chatgpt: 'side', claude: 'side', gemini: 'side', grok: 'side', meta: 'chip' });
+    expect(presentation).toEqual({ chatgpt: 'side', claude: 'side', gemini: 'side', grok: 'side', meta: 'chip', yuanbao: 'side', qwen: 'side', doubao: 'side' });
     expect(sideProviders(presentation, providers)).toEqual(providers);
     expect(chipProviders(presentation, providers)).toEqual([]);
     expect(centerPresentationProvider(presentation)).toBeUndefined();
@@ -77,7 +77,7 @@ describe('N5 webview presentation model', () => {
 
     presentation = setProviderPresentation(presentation, 'chatgpt', 'chip');
     expect(chipProviders(presentation, providers)).toEqual(['chatgpt']);
-    expect(sideProviders(presentation, providers)).toEqual(['claude', 'gemini', 'grok']);
+    expect(sideProviders(presentation, providers)).toEqual(['claude', 'gemini', 'grok', 'yuanbao', 'qwen', 'doubao']);
 
     presentation = setProviderPresentation(presentation, 'chatgpt', 'center');
     expect(chipProviders(presentation, providers)).toEqual([]);
@@ -92,9 +92,12 @@ describe('N5 webview presentation model', () => {
     let presentation = setProviderPresentation(defaultPresentation(), 'chatgpt', 'center');
     presentation = setProviderPresentation(presentation, 'claude', 'center');
 
-    expect(presentation).toEqual({ chatgpt: 'side', claude: 'center', gemini: 'side', grok: 'side', meta: 'chip' });
+    expect(presentation).toEqual({ chatgpt: 'side', claude: 'center', gemini: 'side', grok: 'side', meta: 'chip', yuanbao: 'side', qwen: 'side', doubao: 'side' });
     expect(centerHiddenProviders(presentation, states({ grok: state('grok', 'none') }), new Set<AIProvider>(['gemini']), providers)).toEqual([
       'chatgpt',
+      'yuanbao',
+      'qwen',
+      'doubao',
     ]);
   });
 
@@ -104,7 +107,7 @@ describe('N5 webview presentation model', () => {
       presentation: { chatgpt: 'chip', claude: 'center', gemini: 'bad', grok: 'side' },
     });
 
-    expect(normalized.presentation).toEqual({ chatgpt: 'chip', claude: 'center', gemini: 'side', grok: 'side', meta: 'chip' });
+    expect(normalized.presentation).toEqual({ chatgpt: 'chip', claude: 'center', gemini: 'side', grok: 'side', meta: 'chip', yuanbao: 'side', qwen: 'side', doubao: 'side' });
     expect(restorableOpenProviders(normalized.openProviders, normalized.presentation)).toEqual(['claude', 'gemini']);
 
     const persisted = mergeSettings(normalized, {
@@ -120,6 +123,9 @@ describe('N5 webview presentation model', () => {
       gemini: 'chip',
       grok: 'side',
       meta: 'chip',
+      yuanbao: 'side',
+      qwen: 'side',
+      doubao: 'side',
     };
 
     expect(normalizePresentation({ chatgpt: 'bad', claude: 'side', gemini: 'bad', grok: 'bad' }, fallback)).toEqual({
@@ -128,6 +134,9 @@ describe('N5 webview presentation model', () => {
       gemini: 'side',
       grok: 'side',
       meta: 'chip',
+      yuanbao: 'side',
+      qwen: 'side',
+      doubao: 'side',
     });
   });
 
@@ -140,8 +149,11 @@ describe('N5 webview presentation model', () => {
       'chatgpt',
       'gemini',
       'grok',
+      'yuanbao',
+      'qwen',
+      'doubao',
     ]);
-    expect(centerHiddenProviders(presentation, states(), new Set(), providers)).toEqual(['chatgpt', 'gemini', 'grok']);
+    expect(centerHiddenProviders(presentation, states(), new Set(), providers)).toEqual(['chatgpt', 'gemini', 'grok', 'yuanbao', 'qwen', 'doubao']);
   });
 });
 

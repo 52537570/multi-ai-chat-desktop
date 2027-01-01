@@ -5,7 +5,7 @@ import type { AIProvider, ChatMode, DebateRoles, ConsultRoles, CodingRoles, Roun
 
 // === AI Provider Info ===
 
-export const ALL_AI_PROVIDERS = ['chatgpt', 'claude', 'gemini', 'grok', 'meta'] as const satisfies readonly AIProvider[];
+export const ALL_AI_PROVIDERS = ['chatgpt', 'claude', 'gemini', 'grok', 'meta', 'yuanbao', 'qwen', 'doubao'] as const satisfies readonly AIProvider[];
 
 export const AI_PROVIDERS: Record<AIProvider, {
   name: string;
@@ -43,9 +43,27 @@ export const AI_PROVIDERS: Record<AIProvider, {
     loginUrl: 'https://www.meta.ai',
     color: '#0668e1',
   },
+  yuanbao: {
+    name: '腾讯元宝',
+    url: 'https://yuanbao.tencent.com/chat/',
+    loginUrl: 'https://yuanbao.tencent.com/chat/',
+    color: '#1677ff',
+  },
+  qwen: {
+    name: '通义千问',
+    url: 'https://chat.qwen.ai/',
+    loginUrl: 'https://chat.qwen.ai/',
+    color: '#6b4eff',
+  },
+  doubao: {
+    name: '豆包',
+    url: 'https://www.doubao.com/chat/',
+    loginUrl: 'https://www.doubao.com/chat/',
+    color: '#2f6bff',
+  },
 };
 
-export const DOCK_SLOT_PROVIDERS = ['chatgpt', 'claude', 'gemini', 'grok'] as const satisfies readonly AIProvider[];
+export const DOCK_SLOT_PROVIDERS = ALL_AI_PROVIDERS;
 export const DEFAULT_FREE_TARGET_PROVIDERS = ['chatgpt', 'claude', 'gemini', 'grok'] as const satisfies readonly AIProvider[];
 export const DEFAULT_STANDBY_PROVIDER: AIProvider = 'meta';
 // Bundled but experimental (docs/SPEC.md §5.2). Settings shows this next to the provider name.

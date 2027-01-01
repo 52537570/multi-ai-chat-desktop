@@ -50,7 +50,10 @@ export const SETTINGS_SCHEMA_VERSION = 2;
 const LEGACY_MODE_ROLE_MIGRATION_VERSION = 1;
 
 export function activeProvidersForStandby(standbyProvider: AIProvider): AIProvider[] {
-  return (ALL_AI_PROVIDERS as readonly AIProvider[]).filter((provider) => provider !== standbyProvider);
+  const lineup = (['chatgpt', 'claude', 'gemini', 'grok'] as AIProvider[]).map((provider) =>
+    provider === standbyProvider ? DEFAULT_STANDBY_PROVIDER : provider,
+  );
+  return [...new Set(lineup)].filter((provider) => provider !== standbyProvider);
 }
 
 export function normalizeStandbyProvider(value: unknown): AIProvider {
@@ -166,7 +169,10 @@ export function normalizeSettings(value: unknown): AppSettings {
     focusPaneWidth: focusPaneWidth(input.focusPaneWidth, input.columnWidths, defaults.focusPaneWidth),
     columnWidths: normalizedColumnWidths,
     slotAssignment: normalizeSlotAssignment(input.slotAssignment, defaults.slotAssignment),
-    modeRoles: keepModeRolesWithinProviders(normalizedModeRoles, activeProviders),
+    modeRoles: keepModeRolesWithinProviders(
+      normalizedModeRoles,
+      [...activeProviders, ...providerList(input.openProviders).filter((provider) => provider !== normalizedStandbyProvider), ...ALL_AI_PROVIDERS.filter((provider) => provider !== normalizedStandbyProvider)],
+    ),
     standbyProvider: normalizedStandbyProvider,
     openProviders: Array.from(new Set(providerList(input.openProviders))).filter((provider) => provider !== normalizedStandbyProvider),
     adapterBaseUrl: stringValue(input.adapterBaseUrl, defaults.adapterBaseUrl),

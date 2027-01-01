@@ -11,7 +11,7 @@ import {
 } from '../ui/settingsModel';
 
 describe('optional standby provider', () => {
-  it('keeps the original four providers active and Meta AI on standby by default', () => {
+  it('keeps new providers available as lazy candidates and Meta AI on standby by default', () => {
     const settings = defaultSettings();
 
     expect(settings.standbyProvider).toBe(DEFAULT_STANDBY_PROVIDER);
@@ -27,6 +27,17 @@ describe('optional standby provider', () => {
 
     expect(settings.standbyProvider).toBe('meta');
     expect(settings.openProviders).toEqual(['chatgpt']);
+  });
+
+  it('persists domestic providers as opt-in open candidates without changing the default four', () => {
+    const settings = normalizeSettings({
+      openProviders: ['yuanbao', 'qwen', 'doubao', 'meta'],
+      modeRoles: { debate: { pro: 'yuanbao' } },
+    });
+
+    expect(settings.openProviders).toEqual(['yuanbao', 'qwen', 'doubao']);
+    expect(activeProvidersForStandby(settings.standbyProvider)).toEqual(DEFAULT_FREE_TARGET_PROVIDERS);
+    expect(settings.modeRoles.debate.pro).toBe('yuanbao');
   });
 
   it('activates Meta AI when a core provider becomes standby and repairs its workflow seats', () => {

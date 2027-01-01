@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AI_PROVIDERS, CHAT_MODES, DEFAULT_FREE_TARGET_PROVIDERS } from '../shared/constants';
+import { AI_PROVIDERS, ALL_AI_PROVIDERS, CHAT_MODES, DEFAULT_FREE_TARGET_PROVIDERS } from '../shared/constants';
 import type { AIProvider, BridgeMessage, ChatMode, ProviderState, WorkflowPresetId } from '../shared/types';
 import { startBridgePull, resetProviderBootState } from './bridge/pull';
 import { registerLocalBridgeListener, type BridgeWorkflowResult, type LocalBridgeListenerHandlers } from './bridge/localBridgeListener';
@@ -399,7 +399,14 @@ export default function App() {
   const replayPanelRef = useRef<ReplayPanel | null>(null);
   const targets = targetSelection.targets;
   const activeProviders = useMemo(
-    () => activeProvidersForStandby(appSettings.standbyProvider),
+    () => [...new Set([
+      ...activeProvidersForStandby(appSettings.standbyProvider),
+      ...appSettings.openProviders,
+    ])].filter((provider) => provider !== appSettings.standbyProvider),
+    [appSettings.openProviders, appSettings.standbyProvider],
+  );
+  const availableProviderCards = useMemo(
+    () => ALL_AI_PROVIDERS.filter((provider) => provider !== appSettings.standbyProvider),
     [appSettings.standbyProvider],
   );
   const centeredProvider = useMemo(() => centerPresentationProvider(presentation), [presentation]);
@@ -1218,7 +1225,7 @@ export default function App() {
 
   const changeProviderPresentation = useCallback(
     async (provider: AIProvider, state: WebviewPresentationState) => {
-      if (!activeProvidersForStandby(settingsRef.current.standbyProvider).includes(provider)) return;
+      if (provider === settingsRef.current.standbyProvider) return;
       const generation = beginPresentationTransition(provider);
       const next = setProviderPresentation(presentationRef.current, provider, state);
       if (state === 'center') startCenterTransitionInFlight(provider, generation);
@@ -1318,7 +1325,7 @@ export default function App() {
 
   const forceProviderNativeCenter = useCallback(
     async (provider: AIProvider) => {
-      if (!activeProvidersForStandby(settingsRef.current.standbyProvider).includes(provider)) {
+      if (provider === settingsRef.current.standbyProvider) {
         throw new Error(`${provider} is configured as the standby provider`);
       }
       forcedNativeCenterProviderRef.current = provider;
@@ -1581,7 +1588,7 @@ export default function App() {
         presetId: runPresetId,
         roles: workflowRoles,
         targets: workflowTargets,
-        activeProviders: activeProvidersForStandby(snapshotSettings.standbyProvider),
+        activeProviders,
         locale: localeRef.current,
         snapshotId,
         onSnapshotComplete: (recorded) => {
@@ -1701,7 +1708,7 @@ export default function App() {
         const result = await preflightGraph(
           serialGraph,
           workflowRoles,
-          activeProvidersForStandby(settingsRef.current.standbyProvider),
+          activeProviders,
         );
         if (!isCurrent()) return { error: 'workflow was interrupted' };
         if (!result.ok) {
@@ -2010,7 +2017,7 @@ export default function App() {
 
   const openProviderLogin = useCallback(
     async (provider: AIProvider) => {
-      if (!activeProvidersForStandby(settingsRef.current.standbyProvider).includes(provider)) {
+      if (provider === settingsRef.current.standbyProvider) {
         throw new Error(`${provider} is configured as the standby provider`);
       }
       setMessagesMaximized(false);
@@ -2039,7 +2046,10 @@ export default function App() {
 
   const applySavedSettings = (settings: AppSettings) => {
     const previousStandby = settingsRef.current.standbyProvider;
-    const nextActiveProviders = activeProvidersForStandby(settings.standbyProvider);
+    const nextActiveProviders = [...new Set([
+      ...activeProvidersForStandby(settings.standbyProvider),
+      ...settings.openProviders,
+    ])].filter((provider) => provider !== settings.standbyProvider);
     if (previousStandby !== settings.standbyProvider) {
       setTargetSelection((current) => {
         if (!current.userTouched) {
@@ -2243,7 +2253,7 @@ export default function App() {
               ) : null}
             </section>
             <FocusPane
-              providers={activeProviders}
+              providers={availableProviderCards}
               centeredProvider={centeredProvider}
               scrollFocusedProvider={scrollFocusedProvider}
               states={states}

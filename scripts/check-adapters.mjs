@@ -136,6 +136,45 @@ const expected = {
     thinkingDetectors: ['[data-testid="composer-stop-button"]', 'button[aria-label="Stop"]'],
     stopButtonSelectors: ['[data-testid="composer-stop-button"]', 'button[aria-label="Stop"]'],
   },
+  yuanbao: {
+    schemaVersion: 1,
+    adapterVersion: 1,
+    urls: { app: 'https://yuanbao.tencent.com/chat/', login: 'https://yuanbao.tencent.com/chat/', match: ['yuanbao.tencent.com/*'], ssoMatch: ['qq.com/*', 'weixin.qq.com/*', 'open.weixin.qq.com/*'] },
+    inputStrategy: 'default', doneDelayMs: 5000, chunkDebounceMs: 700,
+    inputSelectors: ['textarea[placeholder]', 'textarea', '[contenteditable="true"][role="textbox"]', '[contenteditable="true"]', '.ProseMirror[contenteditable="true"]'],
+    sendButtonSelectors: ['button[aria-label="发送"]', 'button[aria-label="Send"]', 'button[data-testid="send-button"]', 'button[type="submit"]'],
+    responseSelectors: ['[data-testid="assistant-message"]', '[data-role="assistant"]', '[class*="assistant"] [class*="message"]', 'div[class*="message-item"]:not([class*="user"])'],
+    loginDetectors: ['textarea', '[contenteditable="true"]', 'button[aria-label="发送"]'],
+    loggedOutDetectors: ['button[aria-label*="登录"]', 'button[aria-label*="注册"]', 'a[href*="login"]', 'button[data-testid*="login"]'],
+    thinkingDetectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]', '[data-is-streaming="true"]', '[class*="loading"]'],
+    stopButtonSelectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]'],
+  },
+  qwen: {
+    schemaVersion: 1,
+    adapterVersion: 1,
+    urls: { app: 'https://chat.qwen.ai/', login: 'https://chat.qwen.ai/', match: ['chat.qwen.ai/*', 'qwen.ai/*', 'tongyi.aliyun.com/*', 'qianwen.aliyun.com/*'], ssoMatch: ['aliyun.com/*', 'alibaba.com/*'] },
+    inputStrategy: 'default', doneDelayMs: 5000, chunkDebounceMs: 700,
+    inputSelectors: ['textarea[placeholder]', 'textarea', '[contenteditable="true"][role="textbox"]', '[contenteditable="true"]', '.ProseMirror[contenteditable="true"]'],
+    sendButtonSelectors: ['button[aria-label="发送"]', 'button[aria-label="Send"]', 'button[data-testid="send-button"]', 'button[type="submit"]'],
+    responseSelectors: ['[data-testid="assistant-message"]', '[data-role="assistant"]', '[class*="assistant"] [class*="markdown"]', 'div[class*="message-item"]:not([class*="user"])'],
+    loginDetectors: ['textarea', '[contenteditable="true"]', 'button[aria-label="发送"]'],
+    loggedOutDetectors: ['button[aria-label*="登录"]', 'button[aria-label*="注册"]', 'a[href*="login"]', 'button[data-testid*="login"]'],
+    thinkingDetectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]', '[data-is-streaming="true"]', '[class*="loading"]'],
+    stopButtonSelectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]'],
+  },
+  doubao: {
+    schemaVersion: 1,
+    adapterVersion: 1,
+    urls: { app: 'https://www.doubao.com/chat/', login: 'https://www.doubao.com/chat/', match: ['doubao.com/*', 'www.doubao.com/*'], ssoMatch: ['bytedance.com/*', 'volcengine.com/*', 'douyin.com/*'] },
+    inputStrategy: 'default', doneDelayMs: 5000, chunkDebounceMs: 700,
+    inputSelectors: ['textarea[placeholder]', 'textarea', '[contenteditable="true"][role="textbox"]', '[contenteditable="true"]', '.ProseMirror[contenteditable="true"]'],
+    sendButtonSelectors: ['button[aria-label="发送"]', 'button[aria-label="Send"]', 'button[data-testid="send-button"]', 'button[type="submit"]'],
+    responseSelectors: ['[data-testid="assistant-message"]', '[data-role="assistant"]', '[class*="assistant"] [class*="markdown"]', 'div[class*="message-item"]:not([class*="user"])'],
+    loginDetectors: ['textarea', '[contenteditable="true"]', 'button[aria-label="发送"]'],
+    loggedOutDetectors: ['button[aria-label*="登录"]', 'button[aria-label*="注册"]', 'a[href*="login"]', 'button[data-testid*="login"]'],
+    thinkingDetectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]', '[data-is-streaming="true"]', '[class*="loading"]'],
+    stopButtonSelectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]'],
+  },
 };
 
 const assertEqual = (actual, expectedValue, label) => {
@@ -260,7 +299,7 @@ for (const provider of providers) {
   }
 }
 
-// docs/SPEC.md §5.1 and §5.2 are the normative seed tables, and the bundled adapters must match them.
+// docs/SPEC.md §§5.1-5.3 are the normative seed tables, and the bundled adapters must match them.
 // The checker reads the Markdown source. Each table must be the only pipe table under its heading,
 // with no raw HTML between the heading and the table, and must have a row for every field listed in
 // specSections. A cell normally gives exact values: code spans separated by "·" or ",", the word
@@ -368,6 +407,12 @@ const specSections = [
     providers: ['meta'],
     fields: ['schemaVersion', 'adapterVersion', 'urls.app', 'urls.login', 'urls.match', 'urls.ssoMatch', 'inputSelectors', 'sendButtonSelectors', 'responseSelectors', 'loginDetectors', 'loggedOutDetectors', 'thinkingDetectors', 'stopButtonSelectors', 'inputStrategy', 'doneDelayMs'],
     aliases: { thinking: 'thinkingDetectors', stop: 'stopButtonSelectors' },
+  },
+  {
+    title: '5.3 Domestic web adapters',
+    providers: ['yuanbao', 'qwen', 'doubao'],
+    fields: ['schemaVersion', 'adapterVersion', 'urls.app', 'urls.match', 'urls.ssoMatch', 'inputSelectors', 'sendButtonSelectors', 'responseSelectors', 'loginDetectors', 'loggedOutDetectors', 'thinkingDetectors', 'stopButtonSelectors', 'inputStrategy', 'doneDelayMs', 'chunkDebounceMs'],
+    aliases: {},
   },
 ];
 {
@@ -924,5 +969,5 @@ for (const { title, providers: sectionProviders, fields: requiredFields, aliases
   if (missing.length > 0) throw new Error(`${section}: no row for ${missing.join(', ')}`);
 }
 
-console.log(`SPEC §5.1 and §5.2 seed tables match the bundled adapters (${specExactCells} exact cells, ${specDescribedCount} cells that describe some values in words).`);
+console.log(`SPEC §5.1-§5.3 seed tables match the bundled adapters (${specExactCells} exact cells, ${specDescribedCount} cells that describe some values in words).`);
 console.log('Adapter schema and bundled seed checks passed.');

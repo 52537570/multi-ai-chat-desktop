@@ -225,7 +225,7 @@ export const zhTW: Record<I18nKey, string> = {
   'settings.close': '關閉',
   'settings.general': '一般',
   'settings.providers': '啟用的 AI',
-  'settings.providersDescription': '四家啟用、一家備用，切換保留登入。',
+  'settings.providersDescription': '預設保留四個協作席位，騰訊元寶、通義千問與豆包可按需開啟，切換會保留登入狀態。',
   'settings.providersDefault': '預設備用',
   'settings.providersSelect': '備用 AI',
   'settings.providerActive': '已啟用',

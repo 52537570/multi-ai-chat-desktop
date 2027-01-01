@@ -214,6 +214,9 @@ describe('SettingsModal experimental provider label', () => {
       'Gemini',
       'Grok',
       `${experimental} — ${t('settings.providersDefault', 'en')}`,
+      '腾讯元宝',
+      '通义千问',
+      '豆包',
     ]);
     expect(providerChips(tree)).toEqual([
       `ChatGPT · ${t('settings.providerActive', 'en')}`,

@@ -24,7 +24,10 @@ const RESIZER_WIDTH: f64 = 6.0;
 const SETTINGS_NORMALIZATION_CONTAINER_WIDTH: f64 = 1400.0;
 const DEFAULT_SNAPSHOT_REDACTION_TIER: &str = "metadata-only";
 const SNAPSHOT_REDACTION_TIERS: &[&str] = &["metadata-only", "hashes", "prompt-text", "full-local"];
-const PROVIDERS: &[&str] = &["chatgpt", "claude", "gemini", "grok", "meta"];
+const PROVIDERS: &[&str] = &[
+    "chatgpt", "claude", "gemini", "grok", "meta", "yuanbao", "qwen", "doubao",
+];
+const DEFAULT_ACTIVE_PROVIDERS: &[&str] = &["chatgpt", "claude", "gemini", "grok"];
 const DEFAULT_STANDBY_PROVIDER: &str = "meta";
 const PRESENTATION_STATES: &[&str] = &["chip", "side", "center"];
 
@@ -205,9 +208,15 @@ fn normalize_standby_provider(value: Option<&Value>) -> String {
 
 fn active_providers_for_settings(settings: &Value) -> Vec<&'static str> {
     let standby_provider = normalize_standby_provider(settings.get("standbyProvider"));
-    PROVIDERS
+    DEFAULT_ACTIVE_PROVIDERS
         .iter()
-        .copied()
+        .map(|provider| {
+            if *provider == standby_provider {
+                DEFAULT_STANDBY_PROVIDER
+            } else {
+                *provider
+            }
+        })
         .filter(|provider| *provider != standby_provider)
         .collect()
 }
@@ -216,7 +225,7 @@ fn ensure_provider_active_value(settings: &Value, provider: &str) -> Result<(), 
     if !PROVIDERS.contains(&provider) {
         return Err(format!("unknown provider: {provider}"));
     }
-    if active_providers_for_settings(settings).contains(&provider) {
+    if provider != normalize_standby_provider(settings.get("standbyProvider")) {
         return Ok(());
     }
     Err(format!(
@@ -1000,7 +1009,10 @@ mod tests {
                     "claude": "side",
                     "gemini": "side",
                     "grok": "side",
-                    "meta": "chip"
+                    "meta": "chip",
+                    "yuanbao": "side",
+                    "qwen": "side",
+                    "doubao": "side"
                 }
             })
         );
@@ -1028,7 +1040,10 @@ mod tests {
                     "claude": "center",
                     "gemini": "side",
                     "grok": "side",
-                    "meta": "chip"
+                    "meta": "chip",
+                    "yuanbao": "side",
+                    "qwen": "side",
+                    "doubao": "side"
                 }
             })
         );
@@ -1057,7 +1072,10 @@ mod tests {
                     "claude": "side",
                     "gemini": "side",
                     "grok": "side",
-                    "meta": "chip"
+                    "meta": "chip",
+                    "yuanbao": "side",
+                    "qwen": "side",
+                    "doubao": "side"
                 }
             })
         );

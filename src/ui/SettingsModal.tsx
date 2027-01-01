@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AI_PROVIDERS, EXPERIMENTAL_PROVIDERS } from '../../shared/constants';
+import { AI_PROVIDERS, ALL_AI_PROVIDERS, EXPERIMENTAL_PROVIDERS } from '../../shared/constants';
 import type { AIProvider, ProviderState } from '../../shared/types';
 import { buildAdapterPermissionSummary } from './adapterPermissions';
 import { AdapterAccessPanel } from './FocusPane';
@@ -128,6 +128,9 @@ export function SettingsModal({
   const updateCheckSeqRef = useRef(0);
   const updateCheckAbortRef = useRef<AbortController | undefined>();
   const draftUpdateSeqRef = useRef(0);
+  const selectableActiveProviders = [...new Set([...activeProvidersForStandby(draft?.standbyProvider ?? 'meta'), ...openProviders])].filter(
+    (provider) => provider !== (draft?.standbyProvider ?? 'meta'),
+  );
   const languageUpdateSeqRef = useRef(0);
   const fontSizeUpdateSeqRef = useRef(0);
   const liveRef = useRef({ openProviders, focusPaneWidth, presentation });
@@ -523,7 +526,7 @@ export function SettingsModal({
                 </p>
               ) : null}
               <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('settings.providers')}>
-                {activeProvidersForStandby(draft.standbyProvider).map((provider) => (
+                {selectableActiveProviders.map((provider) => (
                   <span key={provider} className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
                     {providerLabel(provider)} · {t('settings.providerActive')}
                   </span>
@@ -567,7 +570,7 @@ export function SettingsModal({
                           }
                           className="w-full border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-2 py-1.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-sky-500 dark:focus:border-sky-600"
                         >
-                          {activeProvidersForStandby(draft.standbyProvider).map((provider) => (
+                          {ALL_AI_PROVIDERS.filter((provider) => provider !== draft.standbyProvider).map((provider) => (
                             <option key={provider} value={provider}>{AI_PROVIDERS[provider].name}</option>
                           ))}
                         </select>
