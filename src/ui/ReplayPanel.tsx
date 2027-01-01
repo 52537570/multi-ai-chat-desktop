@@ -6,7 +6,6 @@ import type { Locale } from '../i18n/resolve';
 import { formatI18n, t } from '../i18n/t';
 import { host, type StoredSnapshotInfo } from '../host';
 import { getLastSnapshot } from '../workflow/snapshot/recorder';
-import { isInactiveStandbyProvider } from '../workflow/graph/preflight';
 import {
   replaySnapshot,
   type PrepareReplay,
@@ -158,7 +157,7 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
   }
 
   private async openProviderLogin(provider: AIProvider): Promise<void> {
-    if (this.loginInFlight || this.isInactiveStandby(provider)) return;
+    if (this.loginInFlight) return;
     this.loginInFlight = true;
     const generation = ++this.loginRequestGeneration;
     const block = this.state.block;
@@ -178,15 +177,6 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
     } finally {
       this.loginInFlight = false;
     }
-  }
-
-  private openSettings(): void {
-    this.loginRequestGeneration += 1;
-    this.props.onOpenSettings?.();
-  }
-
-  private isInactiveStandby(provider: AIProvider): boolean {
-    return isInactiveStandbyProvider(provider, this.props.activeProviders);
   }
 
   async deleteStoredSnapshot(snapshotId: string): Promise<void> {
@@ -307,7 +297,7 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
         {notice ? (
           <div role={notice.kind === 'error' ? 'alert' : undefined} className={`mt-3 border px-3 py-2 text-xs ${noticeClass(notice.kind)}`}>
             {notice.text}
-            {retryLoginProvider && !this.isInactiveStandby(retryLoginProvider) ? (
+            {retryLoginProvider ? (
               <button
                 type="button"
                 className="ml-3 border border-red-400 px-2 py-1 font-medium hover:bg-red-100 dark:border-red-700 dark:hover:bg-red-900"
@@ -315,15 +305,7 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
               >
                 {this.t('provider.retry')}
               </button>
-            ) : retryLoginProvider && this.props.onOpenSettings ? (
-              <button
-                type="button"
-                className="ml-3 border border-red-400 px-2 py-1 font-medium hover:bg-red-100 dark:border-red-700 dark:hover:bg-red-900"
-                onClick={() => this.openSettings()}
-              >
-                {this.t('settings.title')}
-              </button>
-            ) : null}
+              ) : null}
           </div>
         ) : null}
         {block ? this.renderBlock(block, question, busyKey) : null}
@@ -385,7 +367,7 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
     if (block.reason === 'preflight') {
       const unavailable = block.preflight?.unavailable ?? [];
       const aliased = block.preflight?.aliased ?? [];
-      const hasLoginUnavailable = unavailable.some((provider) => !this.isInactiveStandby(provider));
+      const hasLoginUnavailable = unavailable.length > 0;
       return (
         <section className="mt-3 border border-amber-300 dark:border-amber-900 bg-amber-50 dark:bg-amber-950 p-3 text-xs text-amber-800 dark:text-amber-100">
           <h4 className="font-semibold">{this.t('replay.cannotStartReplay')}</h4>
@@ -393,29 +375,16 @@ export class ReplayPanel extends Component<ReplayPanelProps, ReplayPanelState> {
           {unavailable.length > 0 ? (
             <div className="mt-3 grid gap-2">
               {unavailable.map((provider) => {
-                const standby = this.isInactiveStandby(provider);
                 return (
                   <div key={provider} className="flex items-center justify-between gap-3 border border-amber-300 dark:border-amber-800 bg-white dark:bg-zinc-950 px-2 py-1.5">
-                    <span>{providerName(provider)} {standby ? this.t('settings.providerStandby') : this.t('replay.unavailable')}</span>
-                    {standby ? (
-                      this.props.onOpenSettings ? (
-                        <button
-                          type="button"
-                          className="border border-emerald-300 dark:border-emerald-700 px-2 py-1 text-emerald-700 dark:text-emerald-100 hover:bg-emerald-100 dark:hover:bg-emerald-950"
-                          onClick={() => this.openSettings()}
-                        >
-                          {this.t('settings.title')}
-                        </button>
-                      ) : null
-                    ) : (
-                      <button
-                        type="button"
-                        className="border border-emerald-300 dark:border-emerald-700 px-2 py-1 text-emerald-700 dark:text-emerald-100 hover:bg-emerald-100 dark:hover:bg-emerald-950"
-                        onClick={() => void this.openProviderLogin(provider)}
-                      >
-                        {this.t('replay.openLogin')}
-                      </button>
-                    )}
+                    <span>{providerName(provider)} {this.t('replay.unavailable')}</span>
+                    <button
+                      type="button"
+                      className="border border-emerald-300 dark:border-emerald-700 px-2 py-1 text-emerald-700 dark:text-emerald-100 hover:bg-emerald-100 dark:hover:bg-emerald-950"
+                      onClick={() => void this.openProviderLogin(provider)}
+                    >
+                      {this.t('replay.openLogin')}
+                    </button>
                   </div>
                 );
               })}

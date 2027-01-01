@@ -226,6 +226,8 @@ export const zhCN: Record<I18nKey, string> = {
   'settings.general': '一般',
   'settings.providers': '启用的 AI',
   'settings.providersDescription': '默认保留四个协作席位，腾讯元宝、通义千问和豆包按需开启，切换会保留登录状态。',
+  'settings.providersEnabledDescription': '请选择最多四个协作席位。切换席位时会保留各 Provider 的登录状态。',
+  'settings.providersSelectedCount': '已选择 {count}/4 个席位。',
   'settings.providersDefault': '预设备用',
   'settings.providersSelect': '备用 AI',
   'settings.providerActive': '已启用',

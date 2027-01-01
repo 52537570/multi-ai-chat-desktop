@@ -219,6 +219,8 @@ export const I18N_KEYS = [
   'settings.general',
   'settings.providers',
   'settings.providersDescription',
+  'settings.providersEnabledDescription',
+  'settings.providersSelectedCount',
   'settings.providersDefault',
   'settings.providersSelect',
   'settings.providerActive',

@@ -146,7 +146,7 @@ const expected = {
     responseSelectors: ['[data-testid="assistant-message"]', '[data-role="assistant"]', '[class*="assistant"] [class*="message"]', 'div[class*="message-item"]:not([class*="user"])'],
     loginDetectors: ['textarea', '[contenteditable="true"]', 'button[aria-label="发送"]'],
     loggedOutDetectors: ['button[aria-label*="登录"]', 'button[aria-label*="注册"]', 'a[href*="login"]', 'button[data-testid*="login"]'],
-    thinkingDetectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]', '[data-is-streaming="true"]', '[class*="loading"]'],
+    thinkingDetectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]', '[data-is-streaming="true"]'],
     stopButtonSelectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]'],
   },
   qwen: {
@@ -159,7 +159,7 @@ const expected = {
     responseSelectors: ['[data-testid="assistant-message"]', '[data-role="assistant"]', '[class*="assistant"] [class*="markdown"]', 'div[class*="message-item"]:not([class*="user"])'],
     loginDetectors: ['textarea', '[contenteditable="true"]', 'button[aria-label="发送"]'],
     loggedOutDetectors: ['button[aria-label*="登录"]', 'button[aria-label*="注册"]', 'a[href*="login"]', 'button[data-testid*="login"]'],
-    thinkingDetectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]', '[data-is-streaming="true"]', '[class*="loading"]'],
+    thinkingDetectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]', '[data-is-streaming="true"]'],
     stopButtonSelectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]'],
   },
   doubao: {
@@ -172,7 +172,7 @@ const expected = {
     responseSelectors: ['[data-testid="assistant-message"]', '[data-role="assistant"]', '[class*="assistant"] [class*="markdown"]', 'div[class*="message-item"]:not([class*="user"])'],
     loginDetectors: ['textarea', '[contenteditable="true"]', 'button[aria-label="发送"]'],
     loggedOutDetectors: ['button[aria-label*="登录"]', 'button[aria-label*="注册"]', 'a[href*="login"]', 'button[data-testid*="login"]'],
-    thinkingDetectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]', '[data-is-streaming="true"]', '[class*="loading"]'],
+    thinkingDetectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]', '[data-is-streaming="true"]'],
     stopButtonSelectors: ['button[aria-label="停止生成"]', 'button[aria-label="停止"]'],
   },
 };

@@ -14,7 +14,7 @@ export function isInactiveStandbyProvider(
 export async function preflightGraph(
   graph: WorkflowGraph,
   roles?: ModeRoles | Partial<Record<RoleKey, AIProvider>>,
-  activeProviders?: readonly AIProvider[],
+  _activeProviders?: readonly AIProvider[],
 ): Promise<PreflightResult> {
   if (graph.preflight.kind === 'free') return { ok: true, unavailable: [], aliased: [] };
 
@@ -26,10 +26,7 @@ export async function preflightGraph(
     ...new Set(
       requiredRoles
         .map((role) => providerForRequiredRole(graph, resolved, role))
-        .filter((provider) =>
-          isInactiveStandbyProvider(provider, activeProviders) ||
-          !isSendable(byProvider.get(provider) ?? missingState(provider)),
-        ),
+        .filter((provider) => !isSendable(byProvider.get(provider) ?? missingState(provider))),
     ),
   ];
   const aliased = graph.preflight.aliasRules?.flatMap((rule) => aliasedProviders(resolved, rule.roles)) ?? [];

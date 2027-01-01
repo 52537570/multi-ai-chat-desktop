@@ -383,20 +383,31 @@ describe('workflow graph foundation', () => {
     });
   });
 
-  it('blocks an inactive standby role without rewriting the supplied role map', async () => {
+  it('allows a ready role even when it is outside the legacy active lineup', async () => {
     const roles = { ...DEFAULT_DEBATE_ROLES };
     const activeProviders: AIProvider[] = ['chatgpt', 'claude', 'gemini', 'meta'];
     vi.mocked(host.connections.get).mockResolvedValue([...activeProviders, 'grok' as const].map((provider) => state(provider)));
 
     await expect(preflightGraph(debateGraph, roles, activeProviders)).resolves.toMatchObject({
-      ok: false,
-      unavailable: ['grok'],
+      ok: true,
+      unavailable: [],
       aliased: [],
     });
     expect(roles).toEqual(DEFAULT_DEBATE_ROLES);
     expect(isInactiveStandbyProvider('grok', activeProviders)).toBe(true);
     expect(isInactiveStandbyProvider('claude', activeProviders)).toBe(false);
     expect(isInactiveStandbyProvider('claude')).toBe(false);
+  });
+
+  it('preflights a four-seat domestic lineup when every selected provider is ready', async () => {
+    const roles = { pro: 'qwen', con: 'doubao', judge: 'yuanbao', summary: 'gemini' } as const;
+    vi.mocked(host.connections.get).mockResolvedValue(Object.keys(roles).map((key) => state(roles[key as keyof typeof roles])));
+
+    await expect(preflightGraph(debateGraph, roles, Object.values(roles))).resolves.toEqual({
+      ok: true,
+      unavailable: [],
+      aliased: [],
+    });
   });
 
   it('rejects unknown prompt builders and unresolved output refs', () => {

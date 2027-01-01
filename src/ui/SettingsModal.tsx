@@ -18,7 +18,6 @@ import {
   MODE_ROLE_LABEL_KEYS,
   MODE_ROLE_MODE_LABEL_KEYS,
   assignModeRole,
-  replaceModeRoleProvider,
   type ModeRoleAssignments,
 } from './modeRoleAssignment';
 import { compareVersions, fetchLatestRelease } from './updateCheck';
@@ -87,6 +86,7 @@ export function applyStandbyProviderToLiveSettings(
 export function SettingsModal({
   open,
   openProviders,
+  enabledProviders: enabledProvidersProp,
   focusPaneWidth,
   presentation,
   providerStates,
@@ -97,6 +97,7 @@ export function SettingsModal({
 }: {
   open: boolean;
   openProviders: AIProvider[];
+  enabledProviders?: AIProvider[];
   focusPaneWidth: number;
   presentation: PresentationByProvider;
   providerStates: Record<AIProvider, ProviderState>;
@@ -128,14 +129,12 @@ export function SettingsModal({
   const updateCheckSeqRef = useRef(0);
   const updateCheckAbortRef = useRef<AbortController | undefined>();
   const draftUpdateSeqRef = useRef(0);
-  const selectableActiveProviders = [...new Set([...activeProvidersForStandby(draft?.standbyProvider ?? 'meta'), ...openProviders])].filter(
-    (provider) => provider !== (draft?.standbyProvider ?? 'meta'),
-  );
+  const enabledProviders = draft?.enabledProviders ?? enabledProvidersProp ?? activeProvidersForStandby(draft?.standbyProvider ?? 'meta');
   const languageUpdateSeqRef = useRef(0);
   const fontSizeUpdateSeqRef = useRef(0);
-  const liveRef = useRef({ openProviders, focusPaneWidth, presentation });
+  const liveRef = useRef({ openProviders, enabledProviders, focusPaneWidth, presentation });
   const saveInFlightRef = useRef(false);
-  liveRef.current = { openProviders, focusPaneWidth, presentation };
+  liveRef.current = { openProviders, enabledProviders, focusPaneWidth, presentation };
 
   useEffect(() => {
     if (!open) return;
@@ -166,6 +165,7 @@ export function SettingsModal({
         setDraft({
           ...loaded,
           openProviders: live.openProviders,
+          enabledProviders: live.enabledProviders,
           focusPaneWidth: live.focusPaneWidth,
           presentation: live.presentation,
         });
@@ -179,6 +179,7 @@ export function SettingsModal({
         setDraft({
           ...fallback,
           openProviders: live.openProviders,
+          enabledProviders: live.enabledProviders,
           focusPaneWidth: live.focusPaneWidth,
           presentation: live.presentation,
         });
@@ -222,7 +223,11 @@ export function SettingsModal({
             live.openProviders,
             live.presentation,
           )
-        : { openProviders: [...live.openProviders], presentation: { ...live.presentation } };
+        : {
+          openProviders: [...live.openProviders],
+          enabledProviders: [...live.enabledProviders],
+          presentation: { ...live.presentation },
+        };
       return {
         ...patch,
         ...liveProviderSettings,
@@ -235,6 +240,7 @@ export function SettingsModal({
     // Keep its live provider state aligned with the just-committed standby swap.
     liveRef.current = {
       openProviders: settings.openProviders,
+      enabledProviders: settings.enabledProviders ?? activeProvidersForStandby(settings.standbyProvider),
       focusPaneWidth: settings.focusPaneWidth,
       presentation: settings.presentation,
     };
@@ -290,17 +296,18 @@ export function SettingsModal({
     fontSizeDebounceRef.current?.schedule({ fontSize, updateSeq });
   };
 
-  const updateStandbyProvider = (standbyProvider: AIProvider) => {
-    if (!draft || standbyProvider === draft.standbyProvider || providerSelectionDisabled || saveInFlightRef.current) return;
-    const previousStandby = draft.standbyProvider;
+  const updateEnabledProvider = (provider: AIProvider) => {
+    if (!draft || providerSelectionDisabled || saving) return;
+    const current = draft.enabledProviders ?? activeProvidersForStandby(draft.standbyProvider);
+    const selected = current.includes(provider);
+    if (selected && current.length <= 1) return;
+    if (!selected && current.length >= 4) return;
+    const next = selected ? current.filter((candidate) => candidate !== provider) : [...current, provider];
     updateDraft({
-      standbyProvider,
-      modeRoles: replaceModeRoleProvider(draft.modeRoles, standbyProvider, previousStandby),
-      openProviders: draft.openProviders.filter((provider) => provider !== standbyProvider),
+      enabledProviders: next,
       presentation: {
         ...draft.presentation,
-        [previousStandby]: 'side',
-        [standbyProvider]: 'chip',
+        [provider]: selected ? 'chip' : 'side',
       },
     });
   };
@@ -496,47 +503,35 @@ export function SettingsModal({
                   {t('settings.providers')}
                 </h3>
                 <p id="settings-providers-description" className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-500">
-                  {t('settings.providersDescription')}
+                  {t('settings.providersEnabledDescription')}
                 </p>
               </div>
-              <label className="block text-xs text-zinc-600 dark:text-zinc-400">
-                <span className="mb-1 block font-medium text-zinc-700 dark:text-zinc-300">
-                  {t('settings.providersSelect')}
-                </span>
-                <select
-                  value={draft.standbyProvider}
-                  disabled={providerSelectionDisabled || saving}
-                  aria-describedby={
-                    providerSelectionDisabled ? 'settings-providers-unavailable' : 'settings-providers-description'
-                  }
-                  title={providerSelectionDisabled ? t('input.workflowRunning') : undefined}
-                  onChange={(event) => updateStandbyProvider(event.target.value as AIProvider)}
-                  className="w-full border border-zinc-300 bg-zinc-50 px-2 py-1.5 text-sm text-zinc-900 outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-sky-600"
-                >
-                  {PROVIDERS.map((provider) => (
-                    <option key={provider} value={provider}>
-                      {providerLabel(provider)}{provider === 'meta' ? ` — ${t('settings.providersDefault')}` : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                {formatI18n(t('settings.providersSelectedCount'), { count: enabledProviders.length })}
+              </p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="list" aria-label={t('settings.providers')}>
+                {PROVIDERS.map((provider) => {
+                  const checked = enabledProviders.includes(provider);
+                  return (
+                    <label key={provider} className="flex cursor-pointer items-center gap-2 rounded border border-zinc-200 bg-zinc-50 px-2 py-2 text-xs text-zinc-700 has-[:checked]:border-emerald-400 has-[:checked]:bg-emerald-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:has-[:checked]:border-emerald-700 dark:has-[:checked]:bg-emerald-950">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={providerSelectionDisabled || saving || (checked && enabledProviders.length <= 1) || (!checked && enabledProviders.length >= 4)}
+                        onChange={() => updateEnabledProvider(provider)}
+                        aria-label={providerLabel(provider)}
+                      />
+                      <span>{providerLabel(provider)}</span>
+                    </label>
+                  );
+                })}
+              </div>
               {providerSelectionDisabled ? (
                 <p id="settings-providers-unavailable" className="text-xs text-zinc-500 dark:text-zinc-500">
                   {t('input.workflowRunning')}
                 </p>
               ) : null}
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('settings.providers')}>
-                {selectableActiveProviders.map((provider) => (
-                  <span key={provider} className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
-                    {providerLabel(provider)} · {t('settings.providerActive')}
-                  </span>
-                ))}
-                <span className="rounded-full border border-zinc-300 bg-zinc-100 px-2 py-1 text-xs text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
-                  {providerLabel(draft.standbyProvider)} · {t('settings.providerStandby')}
-                </span>
-              </div>
             </section>
-
             <section className="space-y-3 border-t border-zinc-200 dark:border-zinc-800 pt-4">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{t('settings.modeRoles')}</h3>
               <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-500">{t('settings.modeRolesDescription')}</p>
@@ -570,7 +565,7 @@ export function SettingsModal({
                           }
                           className="w-full border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-2 py-1.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:border-sky-500 dark:focus:border-sky-600"
                         >
-                          {ALL_AI_PROVIDERS.filter((provider) => provider !== draft.standbyProvider).map((provider) => (
+                          {ALL_AI_PROVIDERS.map((provider) => (
                             <option key={provider} value={provider}>{AI_PROVIDERS[provider].name}</option>
                           ))}
                         </select>

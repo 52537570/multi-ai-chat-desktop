@@ -238,6 +238,8 @@ export const de: Record<I18nKey, string> = {
   'settings.general': 'Allgemein',
   'settings.providers': 'Aktive KI-Anbieter',
   'settings.providersDescription': 'Vier aktiv, einer in Reserve. Anmeldungen bleiben gespeichert.',
+  'settings.providersEnabledDescription': 'Wählen Sie bis zu vier aktive Plätze. Anmeldungen bleiben beim Wechsel erhalten.',
+  'settings.providersSelectedCount': '{count} von 4 Plätzen ausgewählt.',
   'settings.providersDefault': 'Standardmäßig in Reserve',
   'settings.providersSelect': 'Anbieter in Reserve',
   'settings.providerActive': 'Aktiv',

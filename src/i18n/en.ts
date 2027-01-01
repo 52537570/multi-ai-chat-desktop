@@ -236,6 +236,8 @@ export const en: Record<I18nKey, string> = {
   'settings.general': 'General',
   'settings.providers': 'Active AI providers',
   'settings.providersDescription': 'Four collaboration seats stay active by default. Yuanbao, Qwen, and Doubao can be opened on demand. Logins stay saved.',
+  'settings.providersEnabledDescription': 'Select up to four active collaboration seats. Login sessions remain stored when you switch seats.',
+  'settings.providersSelectedCount': '{count} of 4 seats selected.',
   'settings.providersDefault': 'Default standby',
   'settings.providersSelect': 'Standby provider',
   'settings.providerActive': 'Active',

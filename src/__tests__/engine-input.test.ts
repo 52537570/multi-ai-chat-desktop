@@ -149,6 +149,33 @@ describe('injected engine input hardening', () => {
     expect(errorDone(env)).toBeUndefined();
   });
 
+  it('does not treat a Doubao idle loading animation as thinking', async () => {
+    vi.useFakeTimers();
+    const env = createEnv({ inputKind: 'textarea' });
+    const handler = await installEngine(env);
+    env.detectorElements.set('[class*="loading"]', [new FakeElement(env.document, 'div', 'idle animation')]);
+    dispatchAdapter(handler, {
+      provider: 'doubao',
+      adapterVersion: doubaoAdapterSeed.adapterVersion,
+      inputSelectors: [...doubaoAdapterSeed.inputSelectors],
+      sendButtonSelectors: [...doubaoAdapterSeed.sendButtonSelectors],
+      responseSelectors: [...doubaoAdapterSeed.responseSelectors],
+      loginDetectors: [...doubaoAdapterSeed.loginDetectors],
+      thinkingDetectors: [...doubaoAdapterSeed.thinkingDetectors],
+      stopButtonSelectors: [...doubaoAdapterSeed.stopButtonSelectors],
+      inputStrategy: doubaoAdapterSeed.inputStrategy as InputStrategyName,
+      sendStrategy: doubaoAdapterSeed.sendStrategy as SendStrategy,
+    });
+
+    handler({ v: 1, action: 'CHECK_STATUS', provider: 'doubao' } as BridgeMessage);
+
+    expect(env.emitted.at(-1)).toMatchObject({
+      action: 'STATUS_REPORT',
+      provider: 'doubao',
+      payload: { dom: 'ready', login: 'logged_in', thinking: false },
+    });
+  });
+
   it.each([
     ['yuanbao', yuanbaoAdapterSeed],
     ['qwen', qwenAdapterSeed],

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AI_PROVIDERS, ALL_AI_PROVIDERS, CHAT_MODES, DEFAULT_FREE_TARGET_PROVIDERS } from '../shared/constants';
+import { AI_PROVIDERS, CHAT_MODES, DEFAULT_FREE_TARGET_PROVIDERS } from '../shared/constants';
 import type { AIProvider, BridgeMessage, ChatMode, ProviderState, WorkflowPresetId } from '../shared/types';
 import { startBridgePull, resetProviderBootState } from './bridge/pull';
 import { registerLocalBridgeListener, type BridgeWorkflowResult, type LocalBridgeListenerHandlers } from './bridge/localBridgeListener';
@@ -399,15 +399,17 @@ export default function App() {
   const replayPanelRef = useRef<ReplayPanel | null>(null);
   const targets = targetSelection.targets;
   const activeProviders = useMemo(
-    () => [...new Set([
-      ...activeProvidersForStandby(appSettings.standbyProvider),
-      ...appSettings.openProviders,
-    ])].filter((provider) => provider !== appSettings.standbyProvider),
-    [appSettings.openProviders, appSettings.standbyProvider],
+    () => appSettings.enabledProviders?.length
+      ? [...new Set(appSettings.enabledProviders)]
+      : [...new Set([
+        ...activeProvidersForStandby(appSettings.standbyProvider),
+        ...appSettings.openProviders,
+      ])].filter((provider) => provider !== appSettings.standbyProvider),
+    [appSettings.enabledProviders, appSettings.openProviders, appSettings.standbyProvider],
   );
   const availableProviderCards = useMemo(
-    () => ALL_AI_PROVIDERS.filter((provider) => provider !== appSettings.standbyProvider),
-    [appSettings.standbyProvider],
+    () => activeProviders,
+    [activeProviders],
   );
   const centeredProvider = useMemo(() => centerPresentationProvider(presentation), [presentation]);
   const presentationHidden = useMemo(() => {
@@ -1225,7 +1227,6 @@ export default function App() {
 
   const changeProviderPresentation = useCallback(
     async (provider: AIProvider, state: WebviewPresentationState) => {
-      if (provider === settingsRef.current.standbyProvider) return;
       const generation = beginPresentationTransition(provider);
       const next = setProviderPresentation(presentationRef.current, provider, state);
       if (state === 'center') startCenterTransitionInFlight(provider, generation);
@@ -1325,9 +1326,6 @@ export default function App() {
 
   const forceProviderNativeCenter = useCallback(
     async (provider: AIProvider) => {
-      if (provider === settingsRef.current.standbyProvider) {
-        throw new Error(`${provider} is configured as the standby provider`);
-      }
       forcedNativeCenterProviderRef.current = provider;
       setCenterSurfaceMode('native');
       markManualFocusControl(provider);
@@ -2017,9 +2015,6 @@ export default function App() {
 
   const openProviderLogin = useCallback(
     async (provider: AIProvider) => {
-      if (provider === settingsRef.current.standbyProvider) {
-        throw new Error(`${provider} is configured as the standby provider`);
-      }
       setMessagesMaximized(false);
       for (let attempt = 0; attempt < 8 && overlayGuardOpenRef.current; attempt += 1) {
         await nextAnimationFrame();
@@ -2045,35 +2040,23 @@ export default function App() {
   );
 
   const applySavedSettings = (settings: AppSettings) => {
-    const previousStandby = settingsRef.current.standbyProvider;
-    const nextActiveProviders = [...new Set([
-      ...activeProvidersForStandby(settings.standbyProvider),
-      ...settings.openProviders,
-    ])].filter((provider) => provider !== settings.standbyProvider);
-    if (previousStandby !== settings.standbyProvider) {
+    const previousActiveProviders = settingsRef.current.enabledProviders?.length
+      ? settingsRef.current.enabledProviders
+      : activeProvidersForStandby(settingsRef.current.standbyProvider);
+    const nextActiveProviders = settings.enabledProviders?.length
+      ? settings.enabledProviders
+      : activeProvidersForStandby(settings.standbyProvider);
+    if (previousActiveProviders.join('|') !== nextActiveProviders.join('|')) {
       setTargetSelection((current) => {
         if (!current.userTouched) {
           return { targets: [...nextActiveProviders], defaultsInitialized: true, userTouched: false };
         }
-        const nextTargets = Array.from(
-          new Set(
-            current.targets
-              .map((provider) => (provider === settings.standbyProvider ? previousStandby : provider))
-              .filter((provider) => nextActiveProviders.includes(provider)),
-          ),
-        );
-        return { ...current, targets: nextTargets, defaultsInitialized: true };
+        return {
+          ...current,
+          targets: current.targets.filter((provider) => nextActiveProviders.includes(provider)),
+          defaultsInitialized: true,
+        };
       });
-      pendingRestore.current.delete(settings.standbyProvider);
-      pendingProviderResetRef.current.delete(settings.standbyProvider);
-      setUserHidden((current) => {
-        const next = new Set(current);
-        next.delete(settings.standbyProvider);
-        return next;
-      });
-      if (statesRef.current[settings.standbyProvider].webview !== 'none') {
-        void host.provider.close(settings.standbyProvider).catch(() => undefined);
-      }
     }
     settingsRef.current = settings;
     presentationRef.current = settings.presentation;
@@ -2478,6 +2461,7 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         openProviders={openProviders}
+        enabledProviders={activeProviders}
         focusPaneWidth={preferredFocusWidth}
         presentation={presentation}
         providerStates={states}

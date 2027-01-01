@@ -305,7 +305,7 @@ describe('workflow engine', () => {
     { mode: 'coding' },
     { mode: 'roundtable' },
     { mode: 'free', presetId: 'brainstorm' },
-  ] as const)('blocks standby roles before any send despite stale Ready state: %j', async (workflow) => {
+  ] as const)('allows a ready role outside the legacy active lineup: %j', async (workflow) => {
     vi.mocked(host.connections.get).mockResolvedValue([...providers, 'meta' as const].map((provider) => state(provider)));
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
       publishBridgeMessage(done(provider, `${provider}-answer`));
@@ -313,19 +313,16 @@ describe('workflow engine', () => {
 
     await expect(runWorkflow({
       ...workflow,
-      text: 'stale standby must not run',
+      text: 'ready role should run',
       activeProviders: activeProvidersForStandby('grok'),
-    })).resolves.toEqual({
-      ok: false,
-      preflight: { ok: false, unavailable: ['grok'], aliased: [] },
-    });
-    expect(host.provider.send).not.toHaveBeenCalled();
+    })).resolves.toEqual({ ok: true });
+    expect(host.provider.send).toHaveBeenCalled();
   });
 
   it.each(providers)('preserves all four debate steps when Meta replaces %s', async (standbyProvider) => {
     const settings = normalizeSettings({ standbyProvider });
     const activeProviders = activeProvidersForStandby(standbyProvider);
-    vi.mocked(host.connections.get).mockResolvedValue(activeProviders.map((provider) => state(provider)));
+    vi.mocked(host.connections.get).mockResolvedValue(providers.concat('meta').map((provider) => state(provider)));
     vi.mocked(host.provider.send).mockImplementation(async (provider) => {
       publishBridgeMessage(done(provider, `${provider}-answer`));
     });
@@ -337,9 +334,9 @@ describe('workflow engine', () => {
       activeProviders,
     })).resolves.toEqual({ ok: true });
 
-    const expected = Object.values(DEFAULT_DEBATE_ROLES).map((provider) => provider === standbyProvider ? 'meta' : provider);
+    const expected = Object.values(DEFAULT_DEBATE_ROLES);
     expect(vi.mocked(host.provider.send).mock.calls.map(([provider]) => provider)).toEqual(expected);
-    expect(new Set(expected)).toEqual(new Set(activeProviders));
+    expect(new Set(expected)).toEqual(new Set(providers));
   });
 
   it.each(providers.flatMap((standbyProvider) =>
@@ -373,9 +370,9 @@ describe('workflow engine', () => {
           : Array.from({ length: BRAINSTORM_ROUND_COUNT }, (_, round) =>
             roundtableSeats.map((_, seat) => roundtableSeats[(round + seat) % 4]),
           ).flat();
-    const expected = baseline.map((provider) => provider === standbyProvider ? 'meta' : provider);
+    const expected = baseline;
     expect(vi.mocked(host.provider.send).mock.calls.map(([provider]) => provider)).toEqual(expected);
-    expect(new Set(expected)).toEqual(new Set(activeProviders));
+    expect(new Set(expected)).toEqual(new Set(providers));
     expect(getLastSnapshot()?.roleMap).toEqual(roles);
     expect(getLastSnapshot()?.steps.map((step) => step.provider)).toEqual(expected);
     expect(getLastSnapshot()?.steps.every((step) => step.status === 'done')).toBe(true);

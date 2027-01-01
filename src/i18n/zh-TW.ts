@@ -226,6 +226,8 @@ export const zhTW: Record<I18nKey, string> = {
   'settings.general': '一般',
   'settings.providers': '啟用的 AI',
   'settings.providersDescription': '預設保留四個協作席位，騰訊元寶、通義千問與豆包可按需開啟，切換會保留登入狀態。',
+  'settings.providersEnabledDescription': '請選擇最多四個協作席位。切換席位時會保留各 Provider 的登入狀態。',
+  'settings.providersSelectedCount': '已選擇 {count}/4 個席位。',
   'settings.providersDefault': '預設備用',
   'settings.providersSelect': '備用 AI',
   'settings.providerActive': '已啟用',

@@ -429,20 +429,16 @@ describe('snapshot replay', () => {
     );
   });
 
-  it('blocks a historical debate standby role even when its last connection state is Ready', async () => {
+  it('replays a historical debate role when its connection state is Ready', async () => {
     const snapshot = buildSnapshot();
     const originalRoleMap = { ...snapshot.roleMap };
     await expect(replaySnapshot({ snapshot }, {
       activeProviders: ['chatgpt', 'claude', 'gemini', 'meta'],
-    })).resolves.toEqual({
-      ok: false,
-      blocked: 'preflight',
-      preflight: { ok: false, unavailable: ['grok'], aliased: [] },
-    });
+    })).resolves.toMatchObject({ ok: true, plan: { roles: originalRoleMap } });
     expect(snapshot.roleMap).toEqual(originalRoleMap);
     expect(planReplay(snapshot).roles).toEqual(originalRoleMap);
-    expect(executeGraph).not.toHaveBeenCalled();
-    expect(host.provider.send).not.toHaveBeenCalled();
+    expect(executeGraph).toHaveBeenCalled();
+    expect(host.provider.send).toHaveBeenCalled();
   });
 
   it.each(providers)('replays recorded Meta debate roles unchanged after replacing %s', async (standbyProvider) => {
@@ -460,12 +456,8 @@ describe('snapshot replay', () => {
     expect(snapshot.roleMap).toEqual(roleMap);
 
     vi.mocked(host.provider.send).mockClear();
-    await expect(replaySnapshot({ snapshot }, { activeProviders: providers })).resolves.toEqual({
-      ok: false,
-      blocked: 'preflight',
-      preflight: { ok: false, unavailable: ['meta'], aliased: [] },
-    });
-    expect(host.provider.send).not.toHaveBeenCalled();
+    await expect(replaySnapshot({ snapshot }, { activeProviders: providers })).resolves.toMatchObject({ ok: true });
+    expect(host.provider.send).toHaveBeenCalled();
     expect(planReplay(snapshot).roles).toEqual(roleMap);
   });
 

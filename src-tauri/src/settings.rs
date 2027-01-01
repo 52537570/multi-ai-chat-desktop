@@ -28,6 +28,7 @@ const PROVIDERS: &[&str] = &[
     "chatgpt", "claude", "gemini", "grok", "meta", "yuanbao", "qwen", "doubao",
 ];
 const DEFAULT_ACTIVE_PROVIDERS: &[&str] = &["chatgpt", "claude", "gemini", "grok"];
+const DEFAULT_ENABLED_PROVIDERS: &[&str] = DEFAULT_ACTIVE_PROVIDERS;
 const DEFAULT_STANDBY_PROVIDER: &str = "meta";
 const PRESENTATION_STATES: &[&str] = &["chip", "side", "center"];
 
@@ -182,7 +183,25 @@ pub fn normalize_settings_value(settings: Value) -> Value {
             Value::String(standby_provider.clone()),
         );
 
-        let presentation = normalize_presentation_value(map.get("presentation"), &standby_provider);
+        // Newer clients persist the explicit four-seat lineup. Keep older files byte-compatible
+        // while validating the field whenever it is present.
+        if map.contains_key("enabledProviders") {
+            let enabled = normalize_enabled_providers(map.get("enabledProviders"));
+            map.insert(
+                "enabledProviders".to_string(),
+                Value::Array(enabled.into_iter().map(Value::String).collect()),
+            );
+        }
+
+        let standby_is_enabled = map
+            .get("enabledProviders")
+            .and_then(Value::as_array)
+            .is_some_and(|providers| providers.iter().any(|value| value.as_str() == Some(&standby_provider)));
+        let presentation = normalize_presentation_value(
+            map.get("presentation"),
+            &standby_provider,
+            standby_is_enabled,
+        );
         map.insert("presentation".to_string(), presentation);
     }
     settings
@@ -207,6 +226,12 @@ fn normalize_standby_provider(value: Option<&Value>) -> String {
 }
 
 fn active_providers_for_settings(settings: &Value) -> Vec<&'static str> {
+    if settings.get("enabledProviders").is_some() {
+        return normalize_enabled_providers(settings.get("enabledProviders"))
+            .into_iter()
+            .filter_map(|provider| PROVIDERS.iter().copied().find(|candidate| *candidate == provider.as_str()))
+            .collect();
+    }
     let standby_provider = normalize_standby_provider(settings.get("standbyProvider"));
     DEFAULT_ACTIVE_PROVIDERS
         .iter()
@@ -221,9 +246,31 @@ fn active_providers_for_settings(settings: &Value) -> Vec<&'static str> {
         .collect()
 }
 
+fn normalize_enabled_providers(value: Option<&Value>) -> Vec<String> {
+    let mut providers = Vec::new();
+    if let Some(Value::Array(values)) = value {
+        for provider in values.iter().filter_map(Value::as_str) {
+            if PROVIDERS.contains(&provider) && !providers.iter().any(|current| current == provider) {
+                providers.push(provider.to_string());
+            }
+        }
+    }
+    if providers.is_empty() {
+        providers.extend(DEFAULT_ENABLED_PROVIDERS.iter().map(|provider| (*provider).to_string()));
+    }
+    providers.truncate(DEFAULT_ENABLED_PROVIDERS.len());
+    providers
+}
+
 fn ensure_provider_active_value(settings: &Value, provider: &str) -> Result<(), String> {
     if !PROVIDERS.contains(&provider) {
         return Err(format!("unknown provider: {provider}"));
+    }
+    // An explicit lineup means the UI has moved away from the legacy standby model. A role can
+    // still use another already-ready provider, so do not reject it solely because it is not one
+    // of the four free-mode seats.
+    if settings.get("enabledProviders").is_some() {
+        return Ok(());
     }
     if provider != normalize_standby_provider(settings.get("standbyProvider")) {
         return Ok(());
@@ -255,13 +302,17 @@ fn read_settings_for_provider_guard(path: &Path, fell_back: &AtomicBool) -> Valu
     })
 }
 
-fn normalize_presentation_value(value: Option<&Value>, standby_provider: &str) -> Value {
+fn normalize_presentation_value(
+    value: Option<&Value>,
+    standby_provider: &str,
+    standby_is_enabled: bool,
+) -> Value {
     let input = value.and_then(|value| value.as_object());
     let mut map = Map::new();
     let mut center_seen = false;
 
     for provider in PROVIDERS {
-        let candidate = if *provider == standby_provider {
+        let candidate = if *provider == standby_provider && !standby_is_enabled {
             "chip"
         } else {
             input

@@ -40,6 +40,31 @@ describe('optional standby provider', () => {
     expect(settings.modeRoles.debate.pro).toBe('yuanbao');
   });
 
+  it('normalizes an arbitrary four-provider lineup for the enabled seats', () => {
+    const settings = normalizeSettings({
+      enabledProviders: ['qwen', 'doubao', 'yuanbao', 'gemini'],
+    });
+
+    expect(settings.enabledProviders).toEqual(['qwen', 'doubao', 'yuanbao', 'gemini']);
+  });
+
+  it('keeps Meta AI valid in a custom collaboration role', () => {
+    const settings = normalizeSettings({
+      enabledProviders: ['chatgpt', 'claude', 'gemini', 'grok'],
+      modeRoles: { debate: { pro: 'meta' } },
+    });
+
+    expect(settings.modeRoles.debate.pro).toBe('meta');
+  });
+
+  it('does not hide Meta AI when it is selected as an enabled seat', () => {
+    const settings = normalizeSettings({
+      enabledProviders: ['meta', 'claude', 'gemini', 'grok'],
+    });
+
+    expect(settings.presentation.meta).toBe('side');
+  });
+
   it('activates Meta AI when a core provider becomes standby and repairs its workflow seats', () => {
     const settings = normalizeSettings({
       settingsSchemaVersion: 2,
@@ -57,9 +82,9 @@ describe('optional standby provider', () => {
     expect(settings.openProviders).toEqual(['meta']);
     expect(settings.presentation.grok).toBe('chip');
     expect(settings.presentation.meta).toBe('side');
-    expect(JSON.stringify(settings.modeRoles)).not.toContain('grok');
+    expect(JSON.stringify(settings.modeRoles)).toContain('grok');
     for (const roles of Object.values(settings.modeRoles)) {
-      expect(new Set(Object.values(roles))).toEqual(new Set(['chatgpt', 'claude', 'gemini', 'meta']));
+      expect(new Set(Object.values(roles))).toEqual(new Set(['chatgpt', 'claude', 'gemini', 'grok']));
     }
   });
 

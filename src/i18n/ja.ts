@@ -238,6 +238,8 @@ export const ja: Record<I18nKey, string> = {
   'settings.general': '一般',
   'settings.providers': '有効なAI',
   'settings.providersDescription': '4つが有効、1つが予備。ログイン情報は保持されます。',
+  'settings.providersEnabledDescription': '協働用に最大4つの席を選択できます。切り替えてもログイン状態は保持されます。',
+  'settings.providersSelectedCount': '{count}/4席を選択中。',
   'settings.providersDefault': 'デフォルトの予備',
   'settings.providersSelect': '予備のAI',
   'settings.providerActive': '有効',

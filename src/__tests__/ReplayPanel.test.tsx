@@ -390,7 +390,7 @@ describe('ReplayPanel', () => {
     expect(replaySnapshot).toHaveBeenCalledTimes(2);
   });
 
-  it('removes Login retry when that provider becomes standby and guards an old retry click', async () => {
+  it('keeps Login retry when the active lineup changes', async () => {
     vi.mocked(replaySnapshot).mockResolvedValueOnce({
       ok: false, blocked: 'preflight',
       preflight: { ok: false, unavailable: ['meta'], aliased: [] },
@@ -405,10 +405,9 @@ describe('ReplayPanel', () => {
 
     activeProviders.splice(activeProviders.indexOf('meta'), 1, 'grok');
     expect(findAllElements(panel.render(), (element) => element.type === 'button'
-      && textOf(element).includes(t('provider.retry', 'en')))).toHaveLength(0);
+      && textOf(element).includes(t('provider.retry', 'en')))).toHaveLength(1);
     propsOf(oldRetry).onClick?.();
-    await Promise.resolve();
-    expect(host.provider.openLogin).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(host.provider.openLogin).toHaveBeenCalledTimes(2));
     expect(replaySnapshot).toHaveBeenCalledTimes(1);
   });
 
@@ -435,7 +434,7 @@ describe('ReplayPanel', () => {
     expect(renderToStaticMarkup(panel.render())).not.toContain('role="alert"');
   });
 
-  it('does not offer login for an unavailable standby provider', async () => {
+  it('offers login for an unavailable provider outside the active lineup', async () => {
     const snapshot = buildSnapshot();
     vi.mocked(getLastSnapshot).mockReturnValue(snapshot);
     vi.mocked(replaySnapshot).mockResolvedValueOnce({
@@ -454,21 +453,22 @@ describe('ReplayPanel', () => {
 
     const tree = panel.render();
     const html = renderToStaticMarkup(tree);
-    expect(html).toContain(`Meta AI ${t('settings.providerStandby', 'en')}`);
-    expect(html).not.toContain(t('replay.preflightHelp', 'en'));
+    expect(html).toContain(`Meta AI ${t('replay.unavailable', 'en')}`);
+    expect(html).toContain(t('replay.preflightHelp', 'en'));
     expect(findAllElements(
       tree,
       (element) => element.type === 'button' && textOf(element).includes(t('replay.openLogin', 'en')),
-    )).toHaveLength(0);
+    )).toHaveLength(1);
     expect(findAllElements(
       tree,
       (element) => element.type === 'button' && textOf(element).includes(t('settings.title', 'en')),
     )).toHaveLength(0);
-    expect(onOpenLogin).not.toHaveBeenCalled();
+    propsOf(buttonWithText(tree, t('replay.openLogin', 'en'))).onClick?.();
+    await vi.waitFor(() => expect(onOpenLogin).toHaveBeenCalledWith('meta'));
     expect(host.provider.openLogin).not.toHaveBeenCalled();
   });
 
-  it('offers Settings instead of login when a required snapshot provider is standby', async () => {
+  it('offers login for every unavailable snapshot provider', async () => {
     vi.mocked(replaySnapshot).mockResolvedValueOnce({
       ok: false,
       blocked: 'preflight',
@@ -486,19 +486,19 @@ describe('ReplayPanel', () => {
     const tree = panel.render();
     const html = renderToStaticMarkup(tree);
     expect(html).toContain(`Claude ${t('replay.unavailable', 'en')}`);
-    expect(html).toContain(`Meta AI ${t('settings.providerStandby', 'en')}`);
+    expect(html).toContain(`Meta AI ${t('replay.unavailable', 'en')}`);
     expect(html).toContain(t('replay.preflightHelp', 'en'));
     expect(findAllElements(
       tree,
       (element) => element.type === 'button' && textOf(element).includes(t('replay.openLogin', 'en')),
-    )).toHaveLength(1);
-    propsOf(buttonWithText(tree, t('settings.title', 'en'))).onClick?.();
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
-    expect(onOpenLogin).not.toHaveBeenCalled();
+    )).toHaveLength(2);
+    propsOf(buttonWithText(tree, t('replay.openLogin', 'en'))).onClick?.();
+    await vi.waitFor(() => expect(onOpenLogin).toHaveBeenCalled());
+    expect(onOpenSettings).not.toHaveBeenCalled();
     expect(host.provider.openLogin).not.toHaveBeenCalled();
   });
 
-  it('replaces login retry with Settings after that provider becomes standby', async () => {
+  it('keeps login retry after the active lineup changes', async () => {
     vi.mocked(replaySnapshot).mockResolvedValueOnce({
       ok: false, blocked: 'preflight',
       preflight: { ok: false, unavailable: ['meta'], aliased: [] },
@@ -514,12 +514,11 @@ describe('ReplayPanel', () => {
 
     activeProviders.splice(activeProviders.indexOf('meta'), 1, 'grok');
     expect(findAllElements(panel.render(), (element) => element.type === 'button'
-      && textOf(element).includes(t('provider.retry', 'en')))).toHaveLength(0);
+      && textOf(element).includes(t('provider.retry', 'en')))).toHaveLength(1);
     propsOf(oldRetry).onClick?.();
     await Promise.resolve();
-    expect(host.provider.openLogin).toHaveBeenCalledTimes(1);
-    propsOf(buttonWithText(panel.render(), t('settings.title', 'en'))).onClick?.();
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(host.provider.openLogin).toHaveBeenCalledTimes(2);
+    expect(onOpenSettings).not.toHaveBeenCalled();
   });
 
   it('shows missing snapshots as a small error line', async () => {

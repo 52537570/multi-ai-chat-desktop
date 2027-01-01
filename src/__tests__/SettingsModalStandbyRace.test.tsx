@@ -120,8 +120,6 @@ describe('SettingsModal standby save ordering', () => {
     let finishSwap!: () => void;
     const write = vi.spyOn(host.settings, 'set').mockReturnValue(new Promise<void>((resolve) => { finishSwap = resolve; }));
     const ui = harness(defaultSettings());
-    control(ui.render(), (element) => element.type === 'select' && element.props.value === 'meta')!
-      .props.onChange!({ target: { value: 'grok' } });
     const tree = ui.render();
     const save = control(tree, (element) => element.type === 'button' && element.props.children === t('settings.save', 'en'))!
       .props.onClick!;
@@ -146,8 +144,6 @@ describe('SettingsModal standby save ordering', () => {
     const write = vi.spyOn(host.settings, 'set').mockResolvedValue(undefined).mockReturnValueOnce(swap);
     const ui = harness(defaultSettings());
 
-    control(ui.render(), (element) => element.type === 'select' && element.props.value === 'meta')!
-      .props.onChange!({ target: { value: 'grok' } });
     const tree = ui.render();
     control(tree, (element) => element.type === 'button' && element.props.children === t('settings.save', 'en'))!
       .props.onClick!();
@@ -158,9 +154,8 @@ describe('SettingsModal standby save ordering', () => {
     finishSwap();
     await vi.waitFor(() => expect(ui.onSaved).toHaveBeenCalledTimes(2));
     const persisted = write.mock.calls.map(([settings]) => settings as AppSettings);
-    expect(persisted.map((settings) => settings.standbyProvider)).toEqual(['grok', 'grok']);
-    expect(persisted.map((settings) => settings.presentation.meta)).toEqual(['side', 'side']);
-    expect(persisted[1].presentation.grok).toBe('chip');
+    expect(persisted.map((settings) => settings.standbyProvider)).toEqual(['meta', 'meta']);
+    expect(persisted.map((settings) => settings.presentation.meta)).toEqual(['chip', 'chip']);
     expect(persisted[1].language).toBe('ja');
   });
 
@@ -172,8 +167,6 @@ describe('SettingsModal standby save ordering', () => {
     const swap = new Promise<void>((resolve) => { finishSwap = resolve; });
     const write = vi.spyOn(host.settings, 'set').mockReturnValueOnce(font).mockReturnValueOnce(swap);
     const ui = harness(defaultSettings());
-    control(ui.render(), (element) => element.type === 'select' && element.props.value === 'meta')!
-      .props.onChange!({ target: { value: 'grok' } });
     control(ui.render(), (element) => element.type === 'input' && element.props.value === '16')!
       .props.onChange!({ target: { value: '18' } });
     const tree = ui.render();
@@ -196,44 +189,26 @@ describe('SettingsModal experimental provider label', () => {
     if (!isValidElement<ControlProps>(node)) return '';
     return Children.toArray(node.props.children).map(textOf).join('');
   };
-  const providerChips = (tree: ReactNode) =>
+  const providerCards = (tree: ReactNode) =>
     Children.toArray(control(tree, (element) =>
-      (element.props as { role?: string }).role === 'group' &&
+      (element.props as { role?: string }).role === 'list' &&
       (element.props as { 'aria-label'?: string })['aria-label'] === t('settings.providers', 'en'))!.props.children)
       .flat()
       .map(textOf);
   const experimental = 'Meta AI (experimental)';
 
-  it('marks Meta AI as experimental in the standby list and the standby chip', () => {
+  it('shows all eight providers as equal enabled-seat choices', () => {
     vi.stubGlobal('window', { setTimeout: vi.fn(), clearTimeout: vi.fn() });
     const tree = harness(defaultSettings()).render();
-    const standbySelect = control(tree, (element) => element.type === 'select' && element.props.value === 'meta')!;
-    expect(Children.toArray(standbySelect.props.children).map(textOf)).toEqual([
-      'ChatGPT',
-      'Claude',
-      'Gemini',
-      'Grok',
-      `${experimental} — ${t('settings.providersDefault', 'en')}`,
-      '腾讯元宝',
-      '通义千问',
-      '豆包',
-    ]);
-    expect(providerChips(tree)).toEqual([
-      `ChatGPT · ${t('settings.providerActive', 'en')}`,
-      `Claude · ${t('settings.providerActive', 'en')}`,
-      `Gemini · ${t('settings.providerActive', 'en')}`,
-      `Grok · ${t('settings.providerActive', 'en')}`,
-      `${experimental} · ${t('settings.providerStandby', 'en')}`,
-    ]);
+    expect(providerCards(tree)).toEqual(['ChatGPT', 'Claude', 'Gemini', 'Grok', `${experimental}`, '腾讯元宝', '通义千问', '豆包']);
   });
 
   it('keeps the label on Meta AI when it is active', () => {
     vi.stubGlobal('window', { setTimeout: vi.fn(), clearTimeout: vi.fn() });
     const tree = harness({ ...defaultSettings(), standbyProvider: 'grok' }).render();
-    const chips = providerChips(tree);
-    expect(chips).toContain(`${experimental} · ${t('settings.providerActive', 'en')}`);
-    expect(chips.at(-1)).toBe(`Grok · ${t('settings.providerStandby', 'en')}`);
-    expect(chips.filter((chip) => chip.includes('(experimental)'))).toHaveLength(1);
+    const cards = providerCards(tree);
+    expect(cards).toContain(experimental);
+    expect(cards).toHaveLength(8);
   });
 
   it('has a translated label with the provider placeholder in every language', () => {

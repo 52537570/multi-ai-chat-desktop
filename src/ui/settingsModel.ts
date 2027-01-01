@@ -1,5 +1,5 @@
 import type { AIProvider } from '../../shared/types';
-import { AI_PROVIDERS, ALL_AI_PROVIDERS, DEFAULT_STANDBY_PROVIDER } from '../../shared/constants';
+import { AI_PROVIDERS, ALL_AI_PROVIDERS, DEFAULT_FREE_TARGET_PROVIDERS, DEFAULT_STANDBY_PROVIDER } from '../../shared/constants';
 import { DEFAULT_COLUMN_WIDTHS, type ColumnWidths, clampColumnWidths } from './dockLayout';
 import { DEFAULT_FOCUS_PANE_WIDTH, clampFocusPaneWidth } from './focusLayout';
 import {
@@ -35,6 +35,8 @@ export interface AppSettings {
   slotAssignment: SlotAssignment;
   modeRoles: ModeRoleAssignments;
   standbyProvider: AIProvider;
+  /** The four provider seats used by the free mode and as the default workflow lineup. */
+  enabledProviders?: AIProvider[];
   openProviders: AIProvider[];
   adapterBaseUrl: string;
   updaterChannel: string;
@@ -48,6 +50,7 @@ export interface AppSettings {
 const PROVIDERS = Object.keys(AI_PROVIDERS) as AIProvider[];
 export const SETTINGS_SCHEMA_VERSION = 2;
 const LEGACY_MODE_ROLE_MIGRATION_VERSION = 1;
+export const DEFAULT_ENABLED_PROVIDERS: AIProvider[] = [...DEFAULT_FREE_TARGET_PROVIDERS];
 
 export function activeProvidersForStandby(standbyProvider: AIProvider): AIProvider[] {
   const lineup = (['chatgpt', 'claude', 'gemini', 'grok'] as AIProvider[]).map((provider) =>
@@ -60,6 +63,12 @@ export function normalizeStandbyProvider(value: unknown): AIProvider {
   return typeof value === 'string' && PROVIDERS.includes(value as AIProvider)
     ? (value as AIProvider)
     : DEFAULT_STANDBY_PROVIDER;
+}
+
+export function normalizeEnabledProviders(value: unknown, fallback: readonly AIProvider[] = DEFAULT_ENABLED_PROVIDERS): AIProvider[] {
+  const supplied = providerList(value);
+  const next = Array.from(new Set(supplied));
+  return (next.length > 0 ? next : [...fallback]).slice(0, DEFAULT_ENABLED_PROVIDERS.length);
 }
 
 export function defaultSettings(): AppSettings {
@@ -147,15 +156,21 @@ export function normalizeSettings(value: unknown): AppSettings {
       : 0;
   const normalizedStandbyProvider = normalizeStandbyProvider(input.standbyProvider);
   const activeProviders = activeProvidersForStandby(normalizedStandbyProvider);
+  const normalizedEnabledProviders = normalizeEnabledProviders(
+    input.enabledProviders,
+    activeProviders,
+  );
+  const hasExplicitEnabledProviders = Array.isArray(input.enabledProviders);
+  const standbyIsEnabled = hasExplicitEnabledProviders && normalizedEnabledProviders.includes(normalizedStandbyProvider);
   const normalizedModeRoles =
     storedSchemaVersion < LEGACY_MODE_ROLE_MIGRATION_VERSION
       ? migrateLegacyModeRoleAssignments(input.modeRoles, defaults.modeRoles)
       : normalizeModeRoleAssignments(input.modeRoles, defaults.modeRoles);
   const standbyPresentation = Object.fromEntries(
-    PROVIDERS.map((provider) => [provider, provider === normalizedStandbyProvider ? 'chip' : 'side']),
+    PROVIDERS.map((provider) => [provider, provider === normalizedStandbyProvider && !standbyIsEnabled ? 'chip' : 'side']),
   ) as PresentationByProvider;
   const presentationInput = input.presentation && typeof input.presentation === 'object'
-    ? { ...(input.presentation as Record<string, unknown>), [normalizedStandbyProvider]: 'chip' }
+    ? { ...(input.presentation as Record<string, unknown>), ...(standbyIsEnabled ? {} : { [normalizedStandbyProvider]: 'chip' }) }
     : input.presentation;
   const normalizedPresentation = normalizePresentation(presentationInput, standbyPresentation);
 
@@ -171,9 +186,10 @@ export function normalizeSettings(value: unknown): AppSettings {
     slotAssignment: normalizeSlotAssignment(input.slotAssignment, defaults.slotAssignment),
     modeRoles: keepModeRolesWithinProviders(
       normalizedModeRoles,
-      [...activeProviders, ...providerList(input.openProviders).filter((provider) => provider !== normalizedStandbyProvider), ...ALL_AI_PROVIDERS.filter((provider) => provider !== normalizedStandbyProvider)],
+      [...activeProviders, ...providerList(input.openProviders), ...ALL_AI_PROVIDERS],
     ),
     standbyProvider: normalizedStandbyProvider,
+    enabledProviders: normalizedEnabledProviders,
     openProviders: Array.from(new Set(providerList(input.openProviders))).filter((provider) => provider !== normalizedStandbyProvider),
     adapterBaseUrl: stringValue(input.adapterBaseUrl, defaults.adapterBaseUrl),
     updaterChannel: stringValue(input.updaterChannel, defaults.updaterChannel),
@@ -181,7 +197,9 @@ export function normalizeSettings(value: unknown): AppSettings {
     telemetry: 'none',
     snapshotPersistence: input.snapshotPersistence === true,
     snapshotRedactionTier: snapshotRedactionTier(input.snapshotRedactionTier, defaults.snapshotRedactionTier),
-    presentation: { ...normalizedPresentation, [normalizedStandbyProvider]: 'chip' },
+    presentation: standbyIsEnabled
+      ? normalizedPresentation
+      : { ...normalizedPresentation, [normalizedStandbyProvider]: 'chip' },
   };
 }
 

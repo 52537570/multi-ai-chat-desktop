@@ -151,7 +151,7 @@ describe('PreflightDialog login recovery', () => {
     expect(onOpenSettings).not.toHaveBeenCalled();
   });
 
-  it('does not offer login for a standby provider and uses Settings instead', () => {
+  it('offers login for a provider outside the active lineup', () => {
     const onOpenLogin = vi.fn();
     const onOpenSettings = vi.fn();
     const ui = harness(onOpenLogin, {
@@ -163,15 +163,14 @@ describe('PreflightDialog login recovery', () => {
         aliased: [],
       },
     });
-    expect(ui.html()).toContain(` - ${t('settings.providerStandby', 'en')}`);
-    expect(button(ui.render(), 'Open/Login')).toBeUndefined();
-    ui.click(t('settings.title', 'en'));
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
-    expect(onOpenLogin).not.toHaveBeenCalled();
+    expect(ui.html()).toContain(' - No webview');
+    ui.click('Open/Login');
+    expect(onOpenLogin).toHaveBeenCalledWith('meta');
+    expect(onOpenSettings).not.toHaveBeenCalled();
     expect(ui.onClose).not.toHaveBeenCalled();
   });
 
-  it('treats an inactive lineup provider as standby even when the reason is login', () => {
+  it('keeps the provider reason and login action for every unavailable provider', () => {
     const onOpenLogin = vi.fn();
     const onOpenSettings = vi.fn();
     const ui = harness(onOpenLogin, {
@@ -187,14 +186,14 @@ describe('PreflightDialog login recovery', () => {
       },
     });
     expect(ui.html()).toContain(' - Needs login');
-    expect(ui.html()).toContain(` - ${t('settings.providerStandby', 'en')}`);
+    expect(ui.html()).toContain(' - Needs login');
     expect(button(ui.render(), 'Open/Login')).toBeDefined();
-    ui.click(t('settings.title', 'en'));
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
-    expect(onOpenLogin).not.toHaveBeenCalled();
+    ui.click('Open/Login');
+    expect(onOpenLogin).toHaveBeenCalledWith('claude');
+    expect(onOpenSettings).not.toHaveBeenCalled();
   });
 
-  it('hides login retry after that provider becomes standby and ignores a stale retry click', async () => {
+  it('keeps login retry available when the active lineup changes', async () => {
     const login = vi.fn().mockRejectedValueOnce(new Error('host denied'));
     const onOpenSettings = vi.fn();
     const activeProviders: AIProvider[] = ['chatgpt', 'claude', 'gemini', 'meta'];
@@ -204,11 +203,9 @@ describe('PreflightDialog login recovery', () => {
     const retry = button(ui.render(), 'Try again')!;
 
     activeProviders.splice(activeProviders.indexOf('meta'), 1, 'grok');
-    expect(button(ui.render(), 'Try again')).toBeUndefined();
+    expect(button(ui.render(), 'Try again')).toBeDefined();
     retry.props.onClick();
-    await Promise.resolve();
-    expect(login).toHaveBeenCalledTimes(1);
-    ui.click(t('settings.title', 'en'));
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(login).toHaveBeenCalledTimes(2));
+    expect(onOpenSettings).not.toHaveBeenCalled();
   });
 });
